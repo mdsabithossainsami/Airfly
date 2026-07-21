@@ -118,7 +118,18 @@ export const FileGallery: React.FC<FileGalleryProps> = ({
         </div>
 
         {/* Search & View Controls */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {filteredFiles.length > 0 && (
+            <button
+              onClick={() => onDownloadZip(filteredFiles.map((f) => f.id))}
+              className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-md shadow-indigo-600/30 transition-all cursor-pointer"
+              title="Download all listed files auto-compressed as a single ZIP archive"
+            >
+              <FolderDown className="w-4 h-4 text-indigo-200" />
+              <span>Download All as ZIP</span>
+            </button>
+          )}
+
           <div className="relative flex-1 sm:w-64">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input

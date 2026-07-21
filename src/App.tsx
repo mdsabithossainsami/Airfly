@@ -12,11 +12,14 @@ import { BluetoothTransfer } from './components/BluetoothTransfer';
 import { NetworkScanner } from './components/NetworkScanner';
 import { CameraShare } from './components/CameraShare';
 import { ShareHistory } from './components/ShareHistory';
+import { PinModal } from './components/PinModal';
+import { MinimalMode } from './components/MinimalMode';
 import { 
   ConnectedDevice, SharedFile, ClipboardItem, NetworkInfo, 
   UploadProgress, FilterTab, ConnectionMode, ShareHistoryItem 
 } from './types';
 import { detectDeviceDetails, formatBytes } from './utils/device';
+import { playSuccessChime, playPopChime, playAlertChime, setSoundEnabled } from './utils/sound';
 
 export default function App() {
   const [currentDevice, setCurrentDevice] = useState(() => detectDeviceDetails());
@@ -26,6 +29,15 @@ export default function App() {
   const [clipboardItems, setClipboardItems] = useState<ClipboardItem[]>([]);
   const [uploadsProgress, setUploadsProgress] = useState<UploadProgress[]>([]);
   
+  // Sound & PIN Security & Minimal Mode States
+  const [soundEnabledState, setSoundEnabledState] = useState(true);
+  const [pinProtected, setPinProtected] = useState(false);
+  const [correctPin, setCorrectPin] = useState('1234');
+  const [isPinModalOpen, setIsPinModalOpen] = useState(false);
+  const [isSettingPinModal, setIsSettingPinModal] = useState(false);
+  const [pendingPinCallback, setPendingPinCallback] = useState<(() => void) | null>(null);
+  const [isMinimalMode, setIsMinimalMode] = useState(false);
+
   const [historyItems, setHistoryItems] = useState<ShareHistoryItem[]>([
     {
       id: 'log-1',
@@ -73,6 +85,26 @@ export default function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const scannerRef = useRef<HTMLDivElement | null>(null);
 
+  const toggleSound = () => {
+    const next = !soundEnabledState;
+    setSoundEnabledState(next);
+    setSoundEnabled(next);
+    if (next) playPopChime();
+    showToast(next ? 'Sound push notifications enabled' : 'Sound notifications muted');
+  };
+
+  const handleOpenPinSettings = () => {
+    if (!pinProtected) {
+      setIsSettingPinModal(true);
+      setIsPinModalOpen(true);
+      playAlertChime();
+    } else {
+      setPinProtected(false);
+      showToast('PIN Protection disabled for LAN transfers');
+      playPopChime();
+    }
+  };
+
   const recordHistoryItem = (item: Omit<ShareHistoryItem, 'id' | 'timestamp' | 'status'>) => {
     const newLog: ShareHistoryItem = {
       id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
@@ -87,6 +119,18 @@ export default function App() {
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  // Check PIN if protection active
+  const requirePinProtection = (action: () => void) => {
+    if (pinProtected) {
+      playAlertChime();
+      setPendingPinCallback(() => action);
+      setIsSettingPinModal(false);
+      setIsPinModalOpen(true);
+    } else {
+      action();
+    }
   };
 
   // Auto detect offline state & fallback to Bluetooth mode
@@ -169,6 +213,7 @@ export default function App() {
               const filtered = newFiles.filter((f) => !existingIds.has(f.id));
               if (filtered.length > 0) {
                 showToast(`New file shared over LAN: ${filtered[0].originalName}`);
+                playSuccessChime();
               }
               return [...filtered, ...prev];
             });
@@ -181,6 +226,7 @@ export default function App() {
           case 'clipboard:added':
             setClipboardItems((prev) => [msg.item, ...prev.filter((c) => c.id !== msg.item.id)]);
             showToast(`New LAN clip shared by ${msg.item.uploaderName}`);
+            playPopChime();
             break;
 
           case 'clipboard:deleted':
@@ -189,6 +235,7 @@ export default function App() {
 
           case 'direct:incoming-transfer':
             showToast(`Direct transfer request from ${msg.fromDevice?.name || 'LAN device'}`);
+            playAlertChime();
             break;
 
           default:
@@ -283,6 +330,7 @@ export default function App() {
               item.id === uploadId ? { ...item, status: 'completed', percentage: 100 } : item
             )
           );
+          playSuccessChime();
           recordHistoryItem({
             title: file.name,
             sizeBytes: file.size,
@@ -318,33 +366,39 @@ export default function App() {
 
   // Download single file
   const handleDownloadFile = (file: SharedFile) => {
-    const link = document.createElement('a');
-    link.href = `/api/files/${file.id}/download`;
-    link.download = file.originalName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    requirePinProtection(() => {
+      const link = document.createElement('a');
+      link.href = `/api/files/${file.id}/download`;
+      link.download = file.originalName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      playSuccessChime();
+    });
   };
 
   // Bulk ZIP download
   const handleDownloadZip = (fileIds: string[]) => {
-    fetch('/api/zip', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileIds }),
-    })
-      .then((res) => res.blob())
-      .then((blob) => {
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `LAN_Share_Files_${Date.now()}.zip`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        window.URL.revokeObjectURL(url);
+    requirePinProtection(() => {
+      fetch('/api/zip', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileIds }),
       })
-      .catch((err) => console.error('ZIP download error:', err));
+        .then((res) => res.blob())
+        .then((blob) => {
+          const url = window.URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `LAN_Share_Files_${Date.now()}.zip`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          window.URL.revokeObjectURL(url);
+          playSuccessChime();
+        })
+        .catch((err) => console.error('ZIP download error:', err));
+    });
   };
 
   // Delete file
@@ -369,7 +423,8 @@ export default function App() {
         uploaderName: currentDevice.name,
         uploaderDeviceType: currentDevice.deviceType,
       }),
-    }).catch((err) => console.error('Add clip error:', err));
+    }).then(() => playPopChime())
+    .catch((err) => console.error('Add clip error:', err));
   };
 
   // Delete Clipboard item
@@ -403,200 +458,252 @@ export default function App() {
         connectionMode={connectionMode}
         onToggleConnectionMode={(mode) => setConnectionMode(mode)}
         onOpenNetworkScanner={handleScrollToScanner}
+        soundEnabled={soundEnabledState}
+        onToggleSound={toggleSound}
+        pinProtected={pinProtected}
+        onOpenPinSettings={handleOpenPinSettings}
+        isMinimalMode={isMinimalMode}
+        onToggleMinimalMode={() => setIsMinimalMode(!isMinimalMode)}
       />
 
-      {/* Bento Grid Layout Main Body */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        {/* Navigation Category Switcher Bar */}
-        <div className="flex items-center justify-between bg-slate-900/90 border border-slate-800 p-1.5 rounded-2xl backdrop-blur-md overflow-x-auto no-scrollbar gap-1.5 shadow-xl">
-          <button
-            onClick={() => setMainSection('files')}
-            className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              mainSection === 'files'
-                ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <Share2 className="w-4 h-4" />
-            <span>Files & Upload</span>
-            {sharedFiles.length > 0 && (
-              <span className="px-2 py-0.5 text-[10px] bg-indigo-950 text-indigo-300 rounded-full font-mono font-semibold">
-                {sharedFiles.length}
+      {/* MINIMAL MODE OR FULL BENTO DASHBOARD */}
+      {isMinimalMode ? (
+        <MinimalMode
+          onUploadFiles={handleUploadFiles}
+          connectedDevices={connectedDevices}
+          currentDeviceName={currentDevice.name}
+          connectionMode={connectionMode}
+          pinProtected={pinProtected}
+          onOpenPinSettings={handleOpenPinSettings}
+          soundEnabled={soundEnabledState}
+          onToggleSound={toggleSound}
+          onExpandFullMode={() => setIsMinimalMode(false)}
+          uploadsProgress={uploadsProgress}
+          totalFilesCount={sharedFiles.length}
+          showToast={showToast}
+        />
+      ) : (
+        /* Bento Grid Layout Main Body */
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+          {/* Navigation Category Switcher Bar */}
+          <div className="flex items-center justify-between bg-slate-900/90 border border-slate-800 p-1.5 rounded-2xl backdrop-blur-md overflow-x-auto no-scrollbar gap-1.5 shadow-xl">
+            <button
+              onClick={() => setMainSection('files')}
+              className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                mainSection === 'files'
+                  ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <Share2 className="w-4 h-4" />
+              <span>Files & Upload</span>
+              {sharedFiles.length > 0 && (
+                <span className="px-2 py-0.5 text-[10px] bg-indigo-950 text-indigo-300 rounded-full font-mono font-semibold">
+                  {sharedFiles.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setMainSection('devices')}
+              className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                mainSection === 'devices'
+                  ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <Wifi className="w-4 h-4" />
+              <span>Network & Devices</span>
+              <span className="px-2 py-0.5 text-[10px] bg-slate-800 text-emerald-400 rounded-full font-mono font-semibold">
+                {connectedDevices.length}
               </span>
-            )}
-          </button>
+            </button>
 
-          <button
-            onClick={() => setMainSection('devices')}
-            className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              mainSection === 'devices'
-                ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <Wifi className="w-4 h-4" />
-            <span>Network & Devices</span>
-            <span className="px-2 py-0.5 text-[10px] bg-slate-800 text-emerald-400 rounded-full font-mono font-semibold">
-              {connectedDevices.length}
-            </span>
-          </button>
+            <button
+              onClick={() => setMainSection('tools')}
+              className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                mainSection === 'tools'
+                  ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <Camera className="w-4 h-4" />
+              <span>Camera & Clipboard</span>
+              {clipboardItems.length > 0 && (
+                <span className="px-2 py-0.5 text-[10px] bg-purple-950 text-purple-300 rounded-full font-mono font-semibold">
+                  {clipboardItems.length}
+                </span>
+              )}
+            </button>
 
-          <button
-            onClick={() => setMainSection('tools')}
-            className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              mainSection === 'tools'
-                ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <Camera className="w-4 h-4" />
-            <span>Camera & Clipboard</span>
-            {clipboardItems.length > 0 && (
-              <span className="px-2 py-0.5 text-[10px] bg-purple-950 text-purple-300 rounded-full font-mono font-semibold">
-                {clipboardItems.length}
-              </span>
-            )}
-          </button>
+            <button
+              onClick={() => setMainSection('storage')}
+              className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                mainSection === 'storage'
+                  ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <HardDrive className="w-4 h-4" />
+              <span>Storage Meter</span>
+            </button>
 
-          <button
-            onClick={() => setMainSection('storage')}
-            className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              mainSection === 'storage'
-                ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <HardDrive className="w-4 h-4" />
-            <span>Storage Meter</span>
-          </button>
-
-          <button
-            onClick={() => setMainSection('history')}
-            className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              mainSection === 'history'
-                ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <History className="w-4 h-4" />
-            <span>Transfer History</span>
-            {historyItems.length > 0 && (
-              <span className="px-2 py-0.5 text-[10px] bg-slate-800 text-indigo-300 rounded-full font-mono font-semibold">
-                {historyItems.length}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {/* SECTION 1: FILES & UPLOAD */}
-        {mainSection === 'files' && (
-          <div className="space-y-6 animate-in fade-in duration-200">
-            {/* Upload Zone & Device Radar */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-7">
-                <UploadZone
-                  onUploadFiles={handleUploadFiles}
-                  uploadsProgress={uploadsProgress}
-                />
-              </div>
-              <div className="lg:col-span-5 flex flex-col">
-                <DeviceRadar
-                  devices={connectedDevices}
-                  currentDeviceId={currentDevice.id}
-                  onSelectDeviceForTransfer={(targetDev) => {
-                    showToast(`Selected ${targetDev.name} for direct transfer!`);
-                  }}
-                />
-              </div>
-            </div>
-
-            {/* Shared Files Gallery */}
-            <FileGallery
-              files={sharedFiles}
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
-              onDownloadFile={handleDownloadFile}
-              onDownloadZip={handleDownloadZip}
-              onDeleteFile={handleDeleteFile}
-              onDeleteMultipleFiles={handleDeleteMultipleFiles}
-              onOpenPhotoLightbox={(id) => setActivePhotoId(id)}
-            />
+            <button
+              onClick={() => setMainSection('history')}
+              className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                mainSection === 'history'
+                  ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <History className="w-4 h-4" />
+              <span>Transfer History</span>
+              {historyItems.length > 0 && (
+                <span className="px-2 py-0.5 text-[10px] bg-slate-800 text-indigo-300 rounded-full font-mono font-semibold">
+                  {historyItems.length}
+                </span>
+              )}
+            </button>
           </div>
-        )}
 
-        {/* SECTION 2: NETWORK & DEVICES */}
-        {mainSection === 'devices' && (
-          <div className="space-y-6 animate-in fade-in duration-200">
-            <div ref={scannerRef}>
-              <NetworkScanner
-                onSelectDeviceForTransfer={(ip, hostname) => {
-                  showToast(`Targeted ${hostname} (${ip}) for direct LAN transfer`);
+          {/* SECTION 1: FILES & UPLOAD */}
+          {mainSection === 'files' && (
+            <div className="space-y-6 animate-in fade-in duration-200">
+              {/* Upload Zone & Device Radar */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-7">
+                  <UploadZone
+                    onUploadFiles={handleUploadFiles}
+                    uploadsProgress={uploadsProgress}
+                  />
+                </div>
+                <div className="lg:col-span-5 flex flex-col">
+                  <DeviceRadar
+                    devices={connectedDevices}
+                    currentDeviceId={currentDevice.id}
+                    onSelectDeviceForTransfer={(targetDev) => {
+                      showToast(`Selected ${targetDev.name} for direct transfer!`);
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* Shared Files Gallery */}
+              <FileGallery
+                files={sharedFiles}
+                activeTab={activeTab}
+                onTabChange={setActiveTab}
+                onDownloadFile={handleDownloadFile}
+                onDownloadZip={handleDownloadZip}
+                onDeleteFile={handleDeleteFile}
+                onDeleteMultipleFiles={handleDeleteMultipleFiles}
+                onOpenPhotoLightbox={(id) => setActivePhotoId(id)}
+              />
+            </div>
+          )}
+
+          {/* SECTION 2: NETWORK & DEVICES */}
+          {mainSection === 'devices' && (
+            <div className="space-y-6 animate-in fade-in duration-200">
+              <div ref={scannerRef}>
+                <NetworkScanner
+                  onSelectDeviceForTransfer={(ip, hostname) => {
+                    showToast(`Targeted ${hostname} (${ip}) for direct LAN transfer`);
+                  }}
+                  showToast={showToast}
+                />
+              </div>
+
+              <BluetoothTransfer
+                connectionMode={connectionMode}
+                onToggleConnectionMode={(mode) => setConnectionMode(mode)}
+                onRecordHistoryLog={(item) => recordHistoryItem(item)}
+                showToast={showToast}
+              />
+
+              <DeviceRadar
+                devices={connectedDevices}
+                currentDeviceId={currentDevice.id}
+                onSelectDeviceForTransfer={(targetDev) => {
+                  showToast(`Selected ${targetDev.name} for direct transfer!`);
                 }}
+              />
+            </div>
+          )}
+
+          {/* SECTION 3: CAMERA & CLIPBOARD */}
+          {mainSection === 'tools' && (
+            <div className="space-y-6 animate-in fade-in duration-200">
+              <CameraShare
+                onSharePhotoFile={(file) => {
+                  handleUploadFiles([file]);
+                  showToast(`Shared camera photo over LAN!`);
+                }}
+                onAddClipboardText={handleAddClip}
+                showToast={showToast}
+              />
+
+              <LanClipboard
+                items={clipboardItems}
+                onAddClip={handleAddClip}
+                onDeleteClip={handleDeleteClip}
+              />
+            </div>
+          )}
+
+          {/* SECTION 4: STORAGE METER */}
+          {mainSection === 'storage' && (
+            <div className="space-y-6 animate-in fade-in duration-200">
+              <StorageStats
+                totalFilesCount={sharedFiles.length}
+                totalSizeBytes={totalSizeBytes}
+                activeDevicesCount={connectedDevices.length}
+                sharedFiles={sharedFiles}
                 showToast={showToast}
               />
             </div>
+          )}
 
-            <BluetoothTransfer
-              connectionMode={connectionMode}
-              onToggleConnectionMode={(mode) => setConnectionMode(mode)}
-              onRecordHistoryLog={(item) => recordHistoryItem(item)}
-              showToast={showToast}
-            />
+          {/* SECTION 5: TRANSFER HISTORY */}
+          {mainSection === 'history' && (
+            <div className="space-y-6 animate-in fade-in duration-200">
+              <ShareHistory
+                historyItems={historyItems}
+                onClearHistory={() => setHistoryItems([])}
+                showToast={showToast}
+              />
+            </div>
+          )}
+        </main>
+      )}
 
-            <DeviceRadar
-              devices={connectedDevices}
-              currentDeviceId={currentDevice.id}
-              onSelectDeviceForTransfer={(targetDev) => {
-                showToast(`Selected ${targetDev.name} for direct transfer!`);
-              }}
-            />
-          </div>
-        )}
-
-        {/* SECTION 3: CAMERA & CLIPBOARD */}
-        {mainSection === 'tools' && (
-          <div className="space-y-6 animate-in fade-in duration-200">
-            <CameraShare
-              onSharePhotoFile={(file) => {
-                handleUploadFiles([file]);
-                showToast(`Shared camera photo over LAN!`);
-              }}
-              onAddClipboardText={handleAddClip}
-              showToast={showToast}
-            />
-
-            <LanClipboard
-              items={clipboardItems}
-              onAddClip={handleAddClip}
-              onDeleteClip={handleDeleteClip}
-            />
-          </div>
-        )}
-
-        {/* SECTION 4: STORAGE METER */}
-        {mainSection === 'storage' && (
-          <div className="space-y-6 animate-in fade-in duration-200">
-            <StorageStats
-              totalFilesCount={sharedFiles.length}
-              totalSizeBytes={totalSizeBytes}
-              activeDevicesCount={connectedDevices.length}
-              sharedFiles={sharedFiles}
-              showToast={showToast}
-            />
-          </div>
-        )}
-
-        {/* SECTION 5: TRANSFER HISTORY */}
-        {mainSection === 'history' && (
-          <div className="space-y-6 animate-in fade-in duration-200">
-            <ShareHistory
-              historyItems={historyItems}
-              onClearHistory={() => setHistoryItems([])}
-              showToast={showToast}
-            />
-          </div>
-        )}
-      </main>
+      {/* PIN Verification & Configuration Modal */}
+      <PinModal
+        isOpen={isPinModalOpen}
+        onClose={() => setIsPinModalOpen(false)}
+        correctPin={correctPin}
+        isSettingPin={isSettingPinModal}
+        title={isSettingPinModal ? 'Set 4-Digit Security PIN' : 'Enter Airfly Security PIN'}
+        description={
+          isSettingPinModal
+            ? 'Set a 4-digit PIN required before downloading or receiving files.'
+            : 'PIN verification active. Enter your PIN to proceed.'
+        }
+        onPinConfigured={(newPin) => {
+          setCorrectPin(newPin);
+          setPinProtected(true);
+          showToast('4-Digit Security PIN active!');
+          playSuccessChime();
+        }}
+        onSuccess={() => {
+          showToast('PIN Verified!');
+          playSuccessChime();
+          if (pendingPinCallback) {
+            pendingPinCallback();
+            setPendingPinCallback(null);
+          }
+        }}
+      />
 
       {/* Mobile QR Connection Modal */}
       <QrModal
