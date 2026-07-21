@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Wifi, QrCode, Smartphone, Laptop, Tablet, Edit3, Check, HardDrive, Bluetooth, Clock } from 'lucide-react';
+import { Wifi, QrCode, Smartphone, Laptop, Tablet, Edit3, Check, HardDrive, Bluetooth, Clock, Volume2, VolumeX, Lock, ShieldCheck, Minimize2, Layout } from 'lucide-react';
 import { ConnectedDevice, ConnectionMode, DeviceType } from '../types';
 
 interface HeaderProps {
@@ -13,6 +13,12 @@ interface HeaderProps {
   connectionMode: ConnectionMode;
   onToggleConnectionMode: (mode: ConnectionMode) => void;
   onOpenNetworkScanner?: () => void;
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
+  pinProtected?: boolean;
+  onOpenPinSettings?: () => void;
+  isMinimalMode?: boolean;
+  onToggleMinimalMode?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -25,6 +31,12 @@ export const Header: React.FC<HeaderProps> = ({
   isConnected,
   connectionMode,
   onToggleConnectionMode,
+  soundEnabled = true,
+  onToggleSound,
+  pinProtected = false,
+  onOpenPinSettings,
+  isMinimalMode = false,
+  onToggleMinimalMode,
 }) => {
   const [isEditingName, setIsEditingName] = useState(false);
   const [editedName, setEditedName] = useState(currentDevice.name);
@@ -110,9 +122,55 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Top Right Actions & Dhaka Time */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-2.5">
+          {/* Sound Effect Switcher */}
+          {onToggleSound && (
+            <button
+              onClick={onToggleSound}
+              className={`p-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                soundEnabled
+                  ? 'bg-indigo-600/20 text-indigo-400 border-indigo-500/30'
+                  : 'bg-slate-900 text-slate-500 border-slate-800'
+              }`}
+              title={soundEnabled ? 'Audio Chimes Enabled' : 'Audio Chimes Muted'}
+            >
+              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
+          )}
+
+          {/* PIN Protection Switcher */}
+          {onOpenPinSettings && (
+            <button
+              onClick={onOpenPinSettings}
+              className={`p-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                pinProtected
+                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                  : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+              }`}
+              title={pinProtected ? 'PIN Security Active' : 'Set 4-Digit Security PIN'}
+            >
+              <Lock className="w-4 h-4" />
+            </button>
+          )}
+
+          {/* Minimal Mode View Toggle */}
+          {onToggleMinimalMode && (
+            <button
+              onClick={onToggleMinimalMode}
+              className={`px-2.5 py-2 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                isMinimalMode
+                  ? 'bg-indigo-600 text-white border-indigo-500 shadow-md'
+                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white'
+              }`}
+              title={isMinimalMode ? 'Expand Full Dashboard' : 'Switch to Minimal Floating Mode'}
+            >
+              <Minimize2 className="w-4 h-4 text-indigo-300" />
+              <span className="hidden md:inline">Minimal Mode</span>
+            </button>
+          )}
+
           {/* Current Device Profile */}
-          <div className="hidden sm:flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-slate-900/60 border border-slate-800 text-xs">
+          <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/60 border border-slate-800 text-xs">
             {renderDeviceIcon(currentDevice.deviceType)}
             {isEditingName ? (
               <div className="flex items-center gap-1">
@@ -148,14 +206,6 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
               </div>
             )}
-          </div>
-
-          {/* Quick Storage Stats pill */}
-          <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/60 border border-slate-800 text-xs text-slate-300">
-            <HardDrive className="w-3.5 h-3.5 text-slate-400" />
-            <span>
-              <strong className="font-bold text-white">{totalSharedFilesCount}</strong> files
-            </span>
           </div>
 
           {/* Dhaka, Bangladesh Live Clock */}

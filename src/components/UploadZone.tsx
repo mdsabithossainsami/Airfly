@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Upload, Camera, FileUp, Image as ImageIcon, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Upload, Camera, FileUp, Image as ImageIcon, CheckCircle2, AlertCircle, FolderPlus, FolderArchive } from 'lucide-react';
 import { UploadProgress } from '../types';
 import { formatBytes } from '../utils/device';
 
@@ -14,6 +14,7 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
@@ -27,10 +28,52 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
     setIsDragOver(false);
   };
 
-  const handleDrop = (e: React.DragEvent) => {
+  const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+
+    const items = e.dataTransfer.items;
+    if (items && items.length > 0) {
+      const extractedFiles: File[] = [];
+
+      const readEntry = async (entry: any): Promise<void> => {
+        if (entry.isFile) {
+          return new Promise((resolve) => {
+            entry.file((f: File) => {
+              extractedFiles.push(f);
+              resolve();
+            });
+          });
+        } else if (entry.isDirectory) {
+          const dirReader = entry.createReader();
+          return new Promise((resolve) => {
+            dirReader.readEntries(async (entries: any[]) => {
+              for (const childEntry of entries) {
+                await readEntry(childEntry);
+              }
+              resolve();
+            });
+          });
+        }
+      };
+
+      const promises: Promise<void>[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.webkitGetAsEntry) {
+          const entry = item.webkitGetAsEntry();
+          if (entry) promises.push(readEntry(entry));
+        } else {
+          const file = item.getAsFile();
+          if (file) extractedFiles.push(file);
+        }
+      }
+
+      await Promise.all(promises);
+      if (extractedFiles.length > 0) {
+        onUploadFiles(extractedFiles);
+      }
+    } else if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       onUploadFiles(e.dataTransfer.files);
     }
   };
@@ -45,11 +88,22 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Hidden File Inputs for Different Media Capture Modes */}
+      {/* Hidden File & Folder Inputs */}
       <input
         type="file"
         ref={fileInputRef}
         onChange={handleFileChange}
+        multiple
+        className="hidden"
+      />
+      <input
+        type="file"
+        ref={folderInputRef}
+        onChange={handleFileChange}
+        // @ts-ignore
+        webkitdirectory=""
+        // @ts-ignore
+        directory=""
         multiple
         className="hidden"
       />
@@ -88,43 +142,52 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
 
         <div className="space-y-1.5">
           <h3 className="font-bold text-white text-lg tracking-tight">
-            Drag & Drop LAN Files or <span className="underline decoration-indigo-400 underline-offset-4">Browse</span>
+            Drag & Drop Files or <span className="text-amber-400 font-extrabold">Folders</span>
           </h3>
           <p className="text-xs text-slate-300 max-w-md mx-auto leading-relaxed">
-            Instant peer-to-peer network transfer for high-res photos, videos, and large archives with zero internet bandwidth usage.
+            Drop entire directories or select files for auto-archived zero-cost P2P LAN sharing.
           </p>
         </div>
 
         {/* Quick Capture Actions */}
         <div
           onClick={(e) => e.stopPropagation()}
-          className="flex flex-wrap items-center justify-center gap-2.5 pt-2 w-full max-w-md"
+          className="flex flex-wrap items-center justify-center gap-2.5 pt-2 w-full max-w-lg"
         >
           <button
             type="button"
+            onClick={() => folderInputRef.current?.click()}
+            className="flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+          >
+            <FolderPlus className="w-4 h-4 text-amber-400" />
+            <span>Folder Drop</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => photoInputRef.current?.click()}
-            className="flex-1 min-w-[120px] px-4 py-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-900 text-slate-200 text-xs font-bold flex items-center justify-center gap-2 transition-all border border-slate-700/60 hover:border-indigo-500/50 cursor-pointer"
+            className="flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-900 text-slate-200 text-xs font-bold flex items-center justify-center gap-2 transition-all border border-slate-700/60 hover:border-indigo-500/50 cursor-pointer"
           >
             <ImageIcon className="w-4 h-4 text-emerald-400" />
-            <span>Select Photos</span>
+            <span>Photos</span>
           </button>
 
           <button
             type="button"
             onClick={() => cameraInputRef.current?.click()}
-            className="flex-1 min-w-[120px] px-4 py-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-900 text-slate-200 text-xs font-bold flex items-center justify-center gap-2 transition-all border border-slate-700/60 hover:border-indigo-500/50 cursor-pointer"
+            className="flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-900 text-slate-200 text-xs font-bold flex items-center justify-center gap-2 transition-all border border-slate-700/60 hover:border-indigo-500/50 cursor-pointer"
           >
             <Camera className="w-4 h-4 text-indigo-400" />
-            <span>Take Photo</span>
+            <span>Camera</span>
           </button>
 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex-1 min-w-[120px] px-4 py-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-900 text-slate-200 text-xs font-bold flex items-center justify-center gap-2 transition-all border border-slate-700/60 hover:border-indigo-500/50 cursor-pointer"
+            className="flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-900 text-slate-200 text-xs font-bold flex items-center justify-center gap-2 transition-all border border-slate-700/60 hover:border-indigo-500/50 cursor-pointer"
           >
             <FileUp className="w-4 h-4 text-purple-400" />
-            <span>Any File</span>
+            <span>Files</span>
           </button>
         </div>
       </div>
