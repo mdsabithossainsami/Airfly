@@ -1,0 +1,86 @@
+import { DeviceType } from '../types';
+
+export function detectDeviceDetails(): {
+  id: string;
+  name: string;
+  deviceType: DeviceType;
+  os: string;
+} {
+  const userAgent = navigator.userAgent || '';
+  let deviceType: DeviceType = 'pc';
+  let os = 'Unknown OS';
+
+  // Detect OS
+  if (/android/i.test(userAgent)) {
+    os = 'Android';
+    deviceType = /tablet/i.test(userAgent) ? 'tablet' : 'mobile';
+  } else if (/iPad|iPhone|iPod/.test(userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+    os = /iPad/.test(userAgent) ? 'iPadOS' : 'iOS';
+    deviceType = /iPad/.test(userAgent) ? 'tablet' : 'mobile';
+  } else if (/Mac/i.test(userAgent)) {
+    os = 'macOS';
+    deviceType = 'pc';
+  } else if (/Win/i.test(userAgent)) {
+    os = 'Windows';
+    deviceType = 'pc';
+  } else if (/Linux/i.test(userAgent)) {
+    os = 'Linux';
+    deviceType = 'pc';
+  }
+
+  // Get or generate persistent unique device ID from localStorage
+  let savedId = localStorage.getItem('lanshare_device_id');
+  if (!savedId) {
+    savedId = 'dev_' + Math.random().toString(36).substring(2, 9) + Date.now().toString(36);
+    localStorage.setItem('lanshare_device_id', savedId);
+  }
+
+  // Get or generate default name
+  let savedName = localStorage.getItem('lanshare_device_name');
+  if (!savedName) {
+    if (deviceType === 'mobile') {
+      savedName = os === 'iOS' ? 'iPhone' : 'Android Phone';
+    } else if (deviceType === 'tablet') {
+      savedName = os === 'iPadOS' ? 'iPad' : 'Android Tablet';
+    } else {
+      savedName = `${os} PC`;
+    }
+    // append short random tag
+    savedName += ` (${Math.floor(100 + Math.random() * 900)})`;
+    localStorage.setItem('lanshare_device_name', savedName);
+  }
+
+  return {
+    id: savedId,
+    name: savedName,
+    deviceType,
+    os,
+  };
+}
+
+export function formatBytes(bytes: number, decimals = 1): string {
+  if (bytes === 0) return '0 B';
+  const k = 1024;
+  const dm = decimals < 0 ? 0 : decimals;
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+}
+
+export function formatTimeAgo(dateString: string): string {
+  const date = new Date(dateString);
+  const now = new Date();
+  const seconds = Math.floor((now.getTime() - date.getTime()) / 1000);
+
+  if (seconds < 10) return 'Just now';
+  if (seconds < 60) return `${seconds}s ago`;
+
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
