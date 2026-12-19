@@ -179,11 +179,11 @@ export const StorageStats: React.FC<StorageStatsProps> = ({
             {/* SEGMENTED MULTI-COLOR PROGRESS BAR */}
             <div className="space-y-1.5">
               <div className="w-full h-4 bg-slate-950 rounded-2xl overflow-hidden p-0.5 border border-slate-800/80 flex">
-                {/* 1. PulseLAN Shared Files (Indigo) */}
+                {/* 1. Airfly Shared Files (Indigo) */}
                 <div
                   className="h-full bg-indigo-500 transition-all duration-500 rounded-l-xl"
                   style={{ width: `${Math.max(0.8, sharedLanPercent)}%` }}
-                  title={`PulseLAN Shared: ${formatBytes(sharedLanSizeBytes)} (${sharedLanPercent.toFixed(1)}%)`}
+                  title={`Airfly Shared: ${formatBytes(sharedLanSizeBytes)} (${sharedLanPercent.toFixed(1)}%)`}
                 />
                 {/* 2. Photos & Images (Amber) */}
                 <div
@@ -220,12 +220,12 @@ export const StorageStats: React.FC<StorageStatsProps> = ({
 
             {/* CATEGORY LEGEND GRID PILLS */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-1">
-              {/* PulseLAN Shared */}
+              {/* Airfly Shared */}
               <div className="bg-slate-950/80 border border-indigo-500/30 rounded-2xl p-2.5 flex items-center gap-2.5">
                 <div className="w-3 h-3 rounded-full bg-indigo-500 shrink-0 shadow-sm shadow-indigo-500" />
                 <div className="min-w-0">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 truncate">
-                    PulseLAN Shared
+                    Airfly Shared
                   </p>
                   <p className="text-xs font-bold font-mono text-white mt-0.5 truncate">
                     {formatBytes(sharedLanSizeBytes)}

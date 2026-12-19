@@ -1,7 +1,8 @@
 {
-  "name": "react-example",
+  "name": "airfly",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "Fast offline file, photo, camera & clipboard sharing over your local network.",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -11,7 +12,6 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
     "dotenv": "^17.2.3",
