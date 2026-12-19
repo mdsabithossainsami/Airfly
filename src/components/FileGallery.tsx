@@ -16,6 +16,8 @@ interface FileGalleryProps {
   onDeleteFile: (id: string) => void;
   onDeleteMultipleFiles: (ids: string[]) => void;
   onOpenPhotoLightbox: (fileId: string) => void;
+  /** Extra query string (e.g. the access PIN) for preview URLs */
+  previewQuery?: string;
 }
 
 export const FileGallery: React.FC<FileGalleryProps> = ({
@@ -27,6 +29,7 @@ export const FileGallery: React.FC<FileGalleryProps> = ({
   onDeleteFile,
   onDeleteMultipleFiles,
   onOpenPhotoLightbox,
+  previewQuery = '',
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -225,7 +228,7 @@ export const FileGallery: React.FC<FileGalleryProps> = ({
           {filteredFiles.map((file) => {
             const isSelected = selectedFileIds.includes(file.id);
             const isImage = file.category === 'image';
-            const previewUrl = `/api/files/${file.id}/preview`;
+            const previewUrl = `/api/files/${file.id}/preview${previewQuery}`;
 
             return (
               <div
