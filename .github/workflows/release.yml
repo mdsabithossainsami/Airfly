@@ -1,0 +1,59 @@
+name: Build desktop apps
+
+# Builds the single-file Airfly app for Windows, macOS and Linux.
+# - When a release is published, the apps are attached to that release.
+# - It can also be started by hand (Actions tab -> "Run workflow"); the apps
+#   are then available as a downloadable artifact of the run.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Type check
+        run: bun run lint
+
+      - name: Build desktop apps
+        run: bun run build:desktop
+
+      - name: Package
+        run: |
+          cd release
+          zip -9 Airfly-windows-x64.zip Airfly-windows-x64.exe
+          for f in Airfly-macos-arm64 Airfly-macos-x64 Airfly-linux-x64 Airfly-linux-arm64; do
+            chmod +x "$f"
+            tar -czf "$f.tar.gz" "$f"
+          done
+          sha256sum *.zip *.tar.gz > SHA256SUMS.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: airfly-desktop-apps
+          path: |
+            release/*.zip
+            release/*.tar.gz
+            release/SHA256SUMS.txt
+
+      - name: Attach to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ github.event.release.tag_name }}" \
+            release/*.zip release/*.tar.gz release/SHA256SUMS.txt --clobber

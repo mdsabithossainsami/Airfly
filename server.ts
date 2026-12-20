@@ -5,11 +5,19 @@ import fs from 'fs';
 import os from 'os';
 import multer from 'multer';
 import { WebSocketServer, WebSocket } from 'ws';
-import { createServer as createViteServer } from 'vite';
+import { spawn } from 'child_process';
 import JSZip from 'jszip';
 
-const PORT = Number(process.env.PORT) || 3000;
-const UPLOADS_DIR = path.join(process.cwd(), 'uploads');
+// When Airfly runs as the single-file desktop app (see app.ts), the built web
+// app is embedded in the executable and handed over through this global.
+const EMBEDDED_ASSETS = (globalThis as { __AIRFLY_ASSETS__?: Record<string, string> }).__AIRFLY_ASSETS__;
+const IS_DESKTOP_APP = Boolean(EMBEDDED_ASSETS);
+
+const PREFERRED_PORT = Number(process.env.PORT) || 3000;
+let PORT = PREFERRED_PORT;
+const UPLOADS_DIR =
+  process.env.AIRFLY_DATA_DIR ||
+  (IS_DESKTOP_APP ? path.join(os.homedir(), 'Airfly Shared') : path.join(process.cwd(), 'uploads'));
 
 // Ensure uploads directory exists
 if (!fs.existsSync(UPLOADS_DIR)) {
@@ -855,8 +863,34 @@ async function startServer() {
     });
   });
 
-  // Serve Vite in development or static dist in production
-  if (process.env.NODE_ENV !== 'production') {
+  // Serve the embedded app (desktop build), Vite (development) or dist (production)
+  if (EMBEDDED_ASSETS) {
+    const mimeTypes: Record<string, string> = {
+      '.html': 'text/html; charset=utf-8',
+      '.js': 'text/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.json': 'application/json',
+      '.webmanifest': 'application/manifest+json',
+      '.svg': 'image/svg+xml',
+      '.png': 'image/png',
+      '.ico': 'image/x-icon',
+      '.woff2': 'font/woff2',
+    };
+    const sendAsset = (res: express.Response, urlPath: string) => {
+      const filePath = EMBEDDED_ASSETS[urlPath];
+      res.setHeader('Content-Type', mimeTypes[path.extname(urlPath)] || 'application/octet-stream');
+      if (urlPath.startsWith('/assets/')) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+      res.send(fs.readFileSync(filePath));
+    };
+    app.get('*', (req, res) => {
+      if (EMBEDDED_ASSETS[req.path]) return sendAsset(res, req.path);
+      if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found' });
+      sendAsset(res, '/index.html');
+    });
+  } else if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -870,9 +904,54 @@ async function startServer() {
     });
   }
 
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Airfly server running on http://0.0.0.0:${PORT}`);
+  // The desktop app moves to the next free port if the preferred one is taken
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE' && IS_DESKTOP_APP && PORT < PREFERRED_PORT + 20) {
+      PORT += 1;
+      server.listen(PORT, '0.0.0.0');
+      return;
+    }
+    console.error(err);
+    process.exit(1);
   });
+
+  server.on('listening', () => {
+    if (!IS_DESKTOP_APP) {
+      console.log(`Airfly server running on http://0.0.0.0:${PORT}`);
+      return;
+    }
+    const lanUrls = getLanIps().map((ip) => `http://${ip}:${PORT}`);
+    console.log('');
+    console.log('  Airfly is running!');
+    console.log('');
+    console.log(`  On this computer:   http://localhost:${PORT}`);
+    for (const url of lanUrls) {
+      console.log(`  On other devices:   ${url}`);
+    }
+    console.log('');
+    console.log(`  Shared files are saved in: ${UPLOADS_DIR}`);
+    console.log('  Keep this window open while sharing. Close it to stop Airfly.');
+    console.log('');
+    if (process.env.AIRFLY_NO_BROWSER !== '1') {
+      openBrowser(`http://localhost:${PORT}`);
+    }
+  });
+
+  server.listen(PORT, '0.0.0.0');
+}
+
+function openBrowser(url: string) {
+  const [cmd, args] =
+    process.platform === 'win32'
+      ? ['cmd', ['/c', 'start', '', url]]
+      : process.platform === 'darwin'
+        ? ['open', [url]]
+        : ['xdg-open', [url]];
+  try {
+    spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+  } catch {
+    // No browser available; the URL is printed in the console anyway.
+  }
 }
 
 startServer();
