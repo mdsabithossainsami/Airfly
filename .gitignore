@@ -9,3 +9,4 @@ coverage/
 
 # Files shared at runtime
 uploads/
+release/
