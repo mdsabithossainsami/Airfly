@@ -34,7 +34,7 @@ Airfly comes as a single-file app. Run it on **one** computer; every other devic
    | Linux on ARM (e.g. Raspberry Pi 4/5) | `Airfly-linux-arm64.tar.gz` |
 
 2. Extract it and run the app:
-   - **Windows:** double-click `Airfly-windows-x64.exe`. If SmartScreen appears, click **More info → Run anyway**. Allow access on **private networks** when Windows Firewall asks.
+   - **Windows:** double-click **`Install-Airfly.bat`** to install Airfly with Desktop and Start Menu shortcuts (no admin rights needed), or just double-click `Airfly-windows-x64.exe` to run it without installing. If SmartScreen appears, click **More info → Run anyway**. Allow access on **private networks** when Windows Firewall asks.
    - **macOS:** in Terminal run `xattr -d com.apple.quarantine Airfly-macos-*` once, then double-click the file (or run `./Airfly-macos-arm64`).
    - **Linux:** `chmod +x Airfly-linux-x64 && ./Airfly-linux-x64`
 3. Airfly opens in your browser automatically. The window shows the address for other devices, e.g. `http://192.168.1.5:3000`.

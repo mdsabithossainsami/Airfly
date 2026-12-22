@@ -34,7 +34,8 @@ jobs:
       - name: Package
         run: |
           cd release
-          zip -9 Airfly-windows-x64.zip Airfly-windows-x64.exe
+          cp ../scripts/windows/Install-Airfly.bat .
+          zip -9 Airfly-windows-x64.zip Airfly-windows-x64.exe Install-Airfly.bat
           for f in Airfly-macos-arm64 Airfly-macos-x64 Airfly-linux-x64 Airfly-linux-arm64; do
             chmod +x "$f"
             tar -czf "$f.tar.gz" "$f"
