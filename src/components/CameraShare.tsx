@@ -116,7 +116,7 @@ export const CameraShare: React.FC<CameraShareProps> = ({
     });
 
     onSharePhotoFile(file);
-    showToast('Broadcasting photo to all LAN & Bluetooth devices!');
+    showToast('Photo shared with every device on this Wi-Fi');
   };
 
   const getFilterStyle = () => {

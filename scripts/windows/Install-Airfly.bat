@@ -18,6 +18,7 @@ if not exist "%SRC%" (
 echo Installing Airfly to %DEST% ...
 if not exist "%DEST%" mkdir "%DEST%"
 copy /Y "%SRC%" "%DEST%\Airfly.exe" >nul
+if exist "%~dp0airfly.ico" copy /Y "%~dp0airfly.ico" "%DEST%\airfly.ico" >nul
 if errorlevel 1 (
   echo Could not copy the app. If Airfly is running, close it and try again.
   pause
@@ -34,6 +35,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "  $l = $s.CreateShortcut((Join-Path $dir 'Airfly.lnk'));" ^
   "  $l.TargetPath = '%DEST%\Airfly.exe';" ^
   "  $l.WorkingDirectory = '%DEST%';" ^
+  "  if (Test-Path '%DEST%\airfly.ico') { $l.IconLocation = '%DEST%\airfly.ico,0' };" ^
   "  $l.Description = 'Airfly - fast offline file sharing';" ^
   "  $l.Save() }"
 

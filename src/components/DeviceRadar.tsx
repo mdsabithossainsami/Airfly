@@ -33,16 +33,16 @@ export const DeviceRadar: React.FC<DeviceRadarProps> = ({
           </div>
           <div>
             <h2 className="text-lg font-bold text-white tracking-tight">
-              Nearby LAN Nodes
+              Connected devices
             </h2>
             <p className="text-xs text-slate-400">
-              {devices.length} active device{devices.length !== 1 ? 's' : ''} on local network
+              {devices.length} device{devices.length !== 1 ? 's' : ''} online on this Wi-Fi
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2 text-xs text-emerald-400 bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20 font-semibold">
           <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          <span>Scan Active</span>
+          <span>Live</span>
         </div>
       </div>
 
@@ -50,28 +50,28 @@ export const DeviceRadar: React.FC<DeviceRadarProps> = ({
       {devices.length === 0 ? (
         <div className="py-8 text-center bg-slate-900/60 rounded-2xl border border-dashed border-slate-800">
           <p className="text-xs text-slate-400">
-            Scanning local network... Scan the QR code on your phone to join this LAN session!
+            No other devices yet. Open Airfly on a phone or computer on the same Wi-Fi to see it here.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4">
           {devices.map((device) => {
             const isSelf = device.id === currentDeviceId;
             return (
               <div
                 key={device.id}
-                className={`bg-slate-800/40 border border-slate-700/50 rounded-2xl p-5 flex flex-col items-center justify-center text-center gap-3 transition-all hover:border-indigo-500/50 ${
+                className={`bg-slate-800/40 border border-slate-700/50 min-w-0 rounded-2xl p-5 flex flex-col items-center justify-center text-center gap-3 transition-all hover:border-indigo-500/50 ${
                   isSelf ? 'ring-1 ring-indigo-500/40 bg-indigo-950/20' : ''
                 }`}
               >
                 <div className="w-14 h-14 bg-slate-800/80 rounded-2xl flex items-center justify-center border border-slate-700/60 shadow-inner">
                   {renderDeviceIcon(device.deviceType)}
                 </div>
-                <div>
-                  <div className="flex items-center justify-center gap-1.5">
-                    <p className="font-bold text-white text-sm truncate max-w-[140px]">{device.name}</p>
+                <div className="w-full min-w-0">
+                  <div className="flex min-w-0 items-center justify-center gap-1.5">
+                    <p className="min-w-0 truncate text-sm font-bold text-white">{device.name}</p>
                     {isSelf && (
-                      <span className="text-[10px] bg-indigo-500/20 text-indigo-400 font-bold px-1.5 py-0.2 rounded border border-indigo-500/30">
+                      <span className="text-[10px] bg-indigo-500/20 text-indigo-400 font-bold px-1.5 py-0.5 rounded border border-indigo-500/30">
                         YOU
                       </span>
                     )}
@@ -89,7 +89,7 @@ export const DeviceRadar: React.FC<DeviceRadarProps> = ({
                   </button>
                 ) : (
                   <div className="mt-1 w-full py-1.5 bg-slate-800/60 rounded-xl text-[11px] font-semibold text-slate-400 border border-slate-700/40">
-                    Host Node
+                    {isSelf ? 'This device' : 'Online'}
                   </div>
                 )}
               </div>
