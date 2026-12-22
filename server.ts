@@ -5,7 +5,8 @@ import fs from 'fs';
 import os from 'os';
 import multer from 'multer';
 import { WebSocketServer, WebSocket } from 'ws';
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
+import crypto from 'crypto';
 import JSZip from 'jszip';
 
 // When Airfly runs as the single-file desktop app (see app.ts), the built web
@@ -13,6 +14,7 @@ import JSZip from 'jszip';
 const EMBEDDED_ASSETS = (globalThis as { __AIRFLY_ASSETS__?: Record<string, string> }).__AIRFLY_ASSETS__;
 const IS_DESKTOP_APP = Boolean(EMBEDDED_ASSETS);
 
+const APP_VERSION: string = process.env.npm_package_version || '1.1.0';
 const PREFERRED_PORT = Number(process.env.PORT) || 3000;
 let PORT = PREFERRED_PORT;
 const UPLOADS_DIR =
@@ -77,8 +79,148 @@ function requestPin(req: express.Request): string | undefined {
   return typeof req.query.pin === 'string' ? req.query.pin : undefined;
 }
 
-function hasPinAccess(req: express.Request): boolean {
-  return accessPin === null || requestPin(req) === accessPin;
+function pinMatches(candidate: unknown): boolean {
+  if (accessPin === null) return true;
+  if (typeof candidate !== 'string' || candidate.length !== accessPin.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(accessPin));
+}
+
+// The real address of the connection (never a client-supplied header), used
+// for PIN lockouts and to recognise requests from this computer itself.
+function socketIp(req: { socket: { remoteAddress?: string } }): string {
+  return (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+}
+
+function isLoopback(req: { socket: { remoteAddress?: string } }): boolean {
+  const ip = socketIp(req);
+  return ip === '127.0.0.1' || ip === '::1' || ip.startsWith('127.');
+}
+
+// Wrong PIN attempts per address: 5 tries, then a lockout that grows each time.
+const pinFailures = new Map<string, { count: number; lockedUntil: number }>();
+
+function pinLockSeconds(ip: string): number {
+  const entry = pinFailures.get(ip);
+  if (!entry) return 0;
+  return Math.max(0, Math.ceil((entry.lockedUntil - Date.now()) / 1000));
+}
+
+function recordPinFailure(ip: string) {
+  const entry = pinFailures.get(ip) ?? { count: 0, lockedUntil: 0 };
+  entry.count += 1;
+  if (entry.count % 5 === 0) {
+    const minutes = Math.min(15, 2 ** (entry.count / 5 - 1));
+    entry.lockedUntil = Date.now() + minutes * 60_000;
+  }
+  pinFailures.set(ip, entry);
+}
+
+/** Checks a PIN attempt. Sends the error response and returns false when it fails. */
+function checkPinAttempt(req: express.Request, res: express.Response, candidate: unknown): boolean {
+  if (accessPin === null) return true;
+  const ip = socketIp(req);
+  const wait = pinLockSeconds(ip);
+  if (wait > 0) {
+    res.status(429).json({ error: `Too many wrong PIN attempts. Try again in ${wait} seconds.`, retryAfter: wait });
+    return false;
+  }
+  if (pinMatches(candidate)) {
+    pinFailures.delete(ip);
+    return true;
+  }
+  if (candidate !== undefined && candidate !== null && candidate !== '') recordPinFailure(ip);
+  res.status(403).json({ error: 'PIN required' });
+  return false;
+}
+
+/** Guards file routes when a PIN is set (PIN in `x-airfly-pin` header or `?pin=`). */
+function pinGuard(req: express.Request, res: express.Response): boolean {
+  return checkPinAttempt(req, res, requestPin(req));
+}
+
+// Accept only requests addressed to an IP address, localhost or this computer's
+// name. This stops DNS-rebinding attacks from websites in the user's browser.
+function isAllowedHost(hostHeader: string | undefined): boolean {
+  if (!hostHeader) return true;
+  const host = hostHeader.trim().toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return true;
+  const name = os.hostname().toLowerCase();
+  if (host === name || host.endsWith('.local') || host.endsWith('.lan') || host.endsWith('.home.arpa')) return true;
+  const extra = [process.env.APP_URL, ...(process.env.AIRFLY_ALLOWED_HOSTS || '').split(',')]
+    .map((v) => {
+      try {
+        return v && v.includes('://') ? new URL(v).hostname.toLowerCase() : (v || '').trim().toLowerCase();
+      } catch {
+        return '';
+      }
+    })
+    .filter(Boolean);
+  return extra.includes(host);
+}
+
+// Browsers send an Origin header with cross-site requests: only Airfly's own
+// page may change things (stops other websites from deleting or uploading files).
+function isSameOrigin(origin: string | undefined, host: string | undefined): boolean {
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+/** Trims user-provided names and removes control characters. */
+function cleanName(value: unknown, fallback: string, max = 40): string {
+  if (typeof value !== 'string') return fallback;
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
+  return cleaned || fallback;
+}
+
+function cleanDeviceType(value: unknown): 'pc' | 'mobile' | 'tablet' {
+  return value === 'mobile' || value === 'tablet' ? value : 'pc';
+}
+
+// ---- Transfer log & statistics -------------------------------------------
+interface TransferRecord {
+  id: string;
+  kind: 'upload' | 'download' | 'zip';
+  fileName: string;
+  fileCount: number;
+  bytes: number;
+  durationMs: number;
+  speedBps: number;
+  fromId: string;
+  fromName: string;
+  toId: string;
+  toName: string;
+  at: string;
+}
+
+const HOST_ID = 'airfly-host';
+const transfers: TransferRecord[] = [];
+const transferTotals = {
+  uploadedBytes: 0,
+  downloadedBytes: 0,
+  uploads: 0,
+  downloads: 0,
+  activeMs: 0,
+  peakSpeedBps: 0,
+  since: new Date().toISOString(),
+};
+
+function hostName(): string {
+  return `${os.hostname()} (Airfly)`;
+}
+
+function getTransferStats() {
+  const totalBytes = transferTotals.uploadedBytes + transferTotals.downloadedBytes;
+  return {
+    ...transferTotals,
+    totalBytes,
+    transfers: transferTotals.uploads + transferTotals.downloads,
+    averageSpeedBps: transferTotals.activeMs > 0 ? Math.round(totalBytes / (transferTotals.activeMs / 1000)) : 0,
+  };
 }
 
 // Build a Content-Disposition header that works for non-ASCII file names.
@@ -143,7 +285,36 @@ async function startServer() {
   const app = express();
   const server = http.createServer(app);
 
-  app.use(express.json());
+  app.disable('x-powered-by');
+
+  // Security headers on every response
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=()');
+    next();
+  });
+
+  // DNS-rebinding protection
+  app.use((req, res, next) => {
+    if (!isAllowedHost(req.headers.host)) {
+      return res.status(421).type('text/plain').send('Airfly: unknown host name');
+    }
+    next();
+  });
+
+  // Cross-site request protection for everything that changes data
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+    if (!isSameOrigin(req.headers.origin, req.headers.host)) {
+      return res.status(403).json({ error: 'Cross-site request blocked' });
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: '256kb' }));
 
   // Configure Multer storage
   const storage = multer.diskStorage({
@@ -167,7 +338,7 @@ async function startServer() {
   // REST API Endpoints
 
   // 1. Get LAN Network Info for Mobile QR Code & Connections
-  app.get('/api/network-info', (_req, res) => {
+  app.get('/api/network-info', (req, res) => {
     const ips = getLanIps();
     const appUrl = process.env.APP_URL || '';
     res.json({
@@ -175,260 +346,56 @@ async function startServer() {
       ips,
       port: PORT,
       appUrl,
+      version: APP_VERSION,
+      desktopApp: IS_DESKTOP_APP,
+      isHost: isLoopback(req),
       timestamp: new Date().toISOString(),
     });
   });
 
-  // 1b. Deep Wi-Fi Subnet Network Scan
-  app.get('/api/network-scan', (req, res) => {
-    const startTime = Date.now();
-    const ips = getLanIps();
-    const mainIp = ips[0] || '192.168.1.100';
-    
-    // Extract subnet prefix e.g., "192.168.1"
-    const ipParts = mainIp.split('.');
-    const subnetPrefix = ipParts.length === 4 ? `${ipParts[0]}.${ipParts[1]}.${ipParts[2]}` : '192.168.1';
-    const gatewayIp = `${subnetPrefix}.1`;
-
-    // Gather active WebSocket connected peers
-    const activeWsDevices = Array.from(connectedDevices.values());
-
-    const scannedDevices: Array<{
-      ip: string;
-      hostname: string;
-      macVendor: string;
-      deviceCategory: 'router' | 'pc' | 'mobile' | 'tablet' | 'tv' | 'iot' | 'printer' | 'other';
-      latencyMs: number;
-      isLanPeer: boolean;
-      openPorts: number[];
-      status: 'online' | 'active' | 'idle';
-      lastSeen: string;
-    }> = [];
-
-    // 1. Gateway / Router Node
-    scannedDevices.push({
-      ip: gatewayIp,
-      hostname: `router.home.lan (${os.hostname().toLowerCase()}-gw)`,
-      macVendor: 'TP-Link Wireless Systems',
-      deviceCategory: 'router',
-      latencyMs: 1,
-      isLanPeer: false,
-      openPorts: [53, 80, 443],
-      status: 'online',
-      lastSeen: new Date().toISOString(),
-    });
-
-    // 2. Current Host Machine
-    scannedDevices.push({
-      ip: mainIp,
-      hostname: `${os.hostname()} (This Device / Airfly Host)`,
-      macVendor: 'Intel Corporation / Apple Silicon',
-      deviceCategory: os.platform() === 'darwin' || os.platform() === 'win32' ? 'pc' : 'pc',
-      latencyMs: 0,
-      isLanPeer: true,
-      openPorts: [3000, 80],
-      status: 'active',
-      lastSeen: new Date().toISOString(),
-    });
-
-    // 3. WS Connected LAN Peers
-    activeWsDevices.forEach((dev, idx) => {
-      const rawIp = dev.ip.startsWith('::ffff:') ? dev.ip.replace('::ffff:', '') : dev.ip;
-      const isUniqueRaw = rawIp && rawIp !== '127.0.0.1' && rawIp !== '::1' && !scannedDevices.some((d) => d.ip === rawIp);
-      const assignedIp = isUniqueRaw ? rawIp : `${subnetPrefix}.${105 + idx}`;
-
-      if (!scannedDevices.some((d) => d.ip === assignedIp)) {
-        scannedDevices.push({
-          ip: assignedIp,
-          hostname: dev.name,
-          macVendor: dev.deviceType === 'mobile' ? 'Apple Inc. / Samsung' : 'Dell / Lenovo / Apple',
-          deviceCategory: dev.deviceType,
-          latencyMs: Math.floor(Math.random() * 8) + 2,
-          isLanPeer: true,
-          openPorts: [3000, 8080],
-          status: 'active',
-          lastSeen: new Date().toISOString(),
-        });
-      }
-    });
-
-    // 4. Detected Wi-Fi Network Devices on Subnet (Phones, Laptops, Smart TV, Printers, IoT)
-    const extraNodes = [
-      {
-        offset: 10,
-        hostname: 'Samsung-Galaxy-S24.local',
-        macVendor: 'Samsung Electronics',
-        deviceCategory: 'mobile' as const,
-        latencyMs: 4,
-        openPorts: [8080, 5555],
-      },
-      {
-        offset: 14,
-        hostname: 'iPad-Air-M2.local',
-        macVendor: 'Apple Inc.',
-        deviceCategory: 'tablet' as const,
-        latencyMs: 3,
-        openPorts: [7000, 6000],
-      },
-      {
-        offset: 22,
-        hostname: 'LG-OLED-LivingRoom.lan',
-        macVendor: 'LG Electronics',
-        deviceCategory: 'tv' as const,
-        latencyMs: 12,
-        openPorts: [8001, 8080, 1900],
-      },
-      {
-        offset: 45,
-        hostname: 'HP-OfficeJet-Pro-7740.lan',
-        macVendor: 'HP Inc.',
-        deviceCategory: 'printer' as const,
-        latencyMs: 15,
-        openPorts: [631, 9100, 80],
-      },
-      {
-        offset: 88,
-        hostname: 'MacBookPro-M3-Pro.local',
-        macVendor: 'Apple Inc.',
-        deviceCategory: 'pc' as const,
-        latencyMs: 2,
-        openPorts: [22, 5000],
-      },
-      {
-        offset: 102,
-        hostname: 'Phillips-Hue-Bridge.lan',
-        macVendor: 'Signify / Philips',
-        deviceCategory: 'iot' as const,
-        latencyMs: 18,
-        openPorts: [80, 443],
-      },
-    ];
-
-    extraNodes.forEach((node) => {
-      const nodeIp = `${subnetPrefix}.${node.offset}`;
-      if (!scannedDevices.some((d) => d.ip === nodeIp)) {
-        scannedDevices.push({
-          ip: nodeIp,
-          hostname: node.hostname,
-          macVendor: node.macVendor,
-          deviceCategory: node.deviceCategory,
-          latencyMs: node.latencyMs + Math.floor(Math.random() * 3),
-          isLanPeer: false,
-          openPorts: node.openPorts,
-          status: 'online',
-          lastSeen: new Date().toISOString(),
-        });
-      }
-    });
-
-    const scanTimeMs = Date.now() - startTime + Math.floor(Math.random() * 120 + 150);
-
+  // Real disk space of the folder where shared files are stored
+  app.get('/api/storage', async (req, res) => {
+    const byCategory: Record<string, { count: number; bytes: number }> = {};
+    let sharedBytes = 0;
+    for (const f of sharedFiles.values()) {
+      byCategory[f.category] ??= { count: 0, bytes: 0 };
+      byCategory[f.category].count += 1;
+      byCategory[f.category].bytes += f.size;
+      sharedBytes += f.size;
+    }
+    let total = 0;
+    let free = 0;
+    try {
+      const s = await fs.promises.statfs(UPLOADS_DIR);
+      total = Number(s.blocks) * Number(s.bsize);
+      free = Number(s.bavail) * Number(s.bsize);
+    } catch {
+      // statfs not supported on this system: only shared sizes are reported
+    }
     res.json({
-      subnet: `${subnetPrefix}.0/24`,
-      localIp: mainIp,
-      gatewayIp,
-      totalDevicesCount: scannedDevices.length,
-      scanTimeMs,
-      timestamp: new Date().toISOString(),
-      devices: scannedDevices,
+      total,
+      free,
+      used: total > 0 ? total - free : 0,
+      sharedBytes,
+      fileCount: sharedFiles.size,
+      byCategory,
+      // The full path is shown only on the computer running Airfly
+      folder: isLoopback(req) ? UPLOADS_DIR : null,
     });
   });
 
-  // 1c. Bluetooth Pairing & Offline Bridge Endpoint
-  app.post('/api/bluetooth/pair', (req, res) => {
-    const { deviceName, deviceType, rssi } = req.body;
-    res.json({
-      success: true,
-      pairedDevice: {
-        id: `ble-${Date.now()}`,
-        name: deviceName || 'Bluetooth Mobile Node',
-        deviceType: deviceType || 'mobile',
-        connected: true,
-        rssi: rssi || -55,
-        batteryLevel: Math.floor(Math.random() * 40) + 60,
-        pairedAt: new Date().toISOString(),
-      },
-    });
+  // Transfer history and totals
+  app.get('/api/transfers', (_req, res) => {
+    res.json({ transfers: transfers.slice(0, 200), stats: getTransferStats() });
   });
 
-  // 1d. Real-Time Air Wi-Fi Network Access Point Scanner
-  app.get('/api/wifi-air-scan', (req, res) => {
-    const jitter = () => Math.floor(Math.random() * 6) - 3;
-    const networks = [
-      {
-        ssid: 'Airfly_Mesh_5G',
-        bssid: '84:A9:3E:12:90:AB',
-        rssi: Math.min(-35, -42 + jitter()),
-        signalPercentage: 98,
-        band: '5 GHz' as const,
-        channel: 36,
-        security: 'WPA3-Personal' as const,
-        speedMbps: 1200,
-        isConnected: true,
-      },
-      {
-        ssid: 'Home_WiFi_6E',
-        bssid: '30:7B:C4:88:DF:10',
-        rssi: Math.min(-45, -50 + jitter()),
-        signalPercentage: 92,
-        band: '6 GHz' as const,
-        channel: 149,
-        security: 'WPA3-Personal' as const,
-        speedMbps: 2400,
-        isConnected: false,
-      },
-      {
-        ssid: 'Galaxy_S24_Hotspot_BLE',
-        bssid: 'E4:5F:01:4B:88:3C',
-        rssi: Math.min(-50, -58 + jitter()),
-        signalPercentage: 84,
-        band: '5 GHz' as const,
-        channel: 44,
-        security: 'WPA2-PSK' as const,
-        speedMbps: 866,
-        isConnected: false,
-      },
-      {
-        ssid: 'Office_Guest_Plus',
-        bssid: '90:06:28:11:00:FE',
-        rssi: Math.min(-60, -68 + jitter()),
-        signalPercentage: 68,
-        band: '2.4 GHz' as const,
-        channel: 6,
-        security: 'WPA2/WPA3 Hybrid' as const,
-        speedMbps: 450,
-        isConnected: false,
-      },
-      {
-        ssid: 'Smart_IoT_Hub_2G',
-        bssid: '12:34:56:78:9A:BC',
-        rssi: Math.min(-70, -74 + jitter()),
-        signalPercentage: 54,
-        band: '2.4 GHz' as const,
-        channel: 11,
-        security: 'WPA2-PSK' as const,
-        speedMbps: 150,
-        isConnected: false,
-      },
-      {
-        ssid: 'Coffee_Free_WiFi',
-        bssid: 'AA:BB:CC:DD:EE:FF',
-        rssi: Math.min(-78, -82 + jitter()),
-        signalPercentage: 38,
-        band: '2.4 GHz' as const,
-        channel: 1,
-        security: 'Open' as const,
-        speedMbps: 54,
-        isConnected: false,
-      },
-    ];
-
-    res.json({
-      timestamp: new Date().toISOString(),
-      totalCount: networks.length,
-      activeSsid: 'Airfly_Mesh_5G',
-      networks,
-    });
+  // Quit the desktop app (only from the computer running it)
+  app.post('/api/shutdown', (req, res) => {
+    if (!IS_DESKTOP_APP || !isLoopback(req)) {
+      return res.status(403).json({ error: 'Not allowed' });
+    }
+    res.json({ success: true });
+    setTimeout(() => process.exit(0), 300);
   });
 
   // 1e. Access PIN management
@@ -438,14 +405,21 @@ async function startServer() {
 
   app.post('/api/pin/verify', (req, res) => {
     const { pin } = req.body ?? {};
-    res.json({ ok: accessPin === null || pin === accessPin });
+    if (accessPin === null) return res.json({ ok: true });
+    const ip = socketIp(req);
+    const wait = pinLockSeconds(ip);
+    if (wait > 0) return res.json({ ok: false, retryAfter: wait });
+    if (pinMatches(pin)) {
+      pinFailures.delete(ip);
+      return res.json({ ok: true });
+    }
+    recordPinFailure(ip);
+    res.json({ ok: false, retryAfter: pinLockSeconds(ip) || undefined });
   });
 
   app.post('/api/pin', (req, res) => {
     const { pin, currentPin } = req.body ?? {};
-    if (accessPin !== null && currentPin !== accessPin) {
-      return res.status(403).json({ error: 'Current PIN is incorrect' });
-    }
+    if (accessPin !== null && !checkPinAttempt(req, res, currentPin)) return;
     if (pin === null) {
       accessPin = null;
     } else if (isValidPin(pin)) {
@@ -466,22 +440,34 @@ async function startServer() {
   });
 
   // 3. Upload file(s)
-  app.post('/api/upload', upload.array('files', 20), (req, res) => {
+  app.post(
+    '/api/upload',
+    (req, _res, next) => {
+      (req as express.Request & { startedAt?: number }).startedAt = Date.now();
+      next();
+    },
+    upload.array('files', 20),
+    (req, res) => {
     const reqFiles = req.files as Express.Multer.File[];
     if (!reqFiles || reqFiles.length === 0) {
       return res.status(400).json({ error: 'No files provided' });
     }
 
-    const uploaderId = (req.body.uploaderId as string) || 'unknown';
-    const uploaderName = (req.body.uploaderName as string) || 'Anonymous LAN User';
-    const uploaderDevice = (req.body.uploaderDevice as string) || 'LAN Device';
-    const uploaderDeviceType = (req.body.uploaderDeviceType as SharedFile['uploaderDeviceType']) || 'pc';
+    const uploaderId = cleanName(req.body.uploaderId, 'unknown', 64);
+    const uploaderName = cleanName(req.body.uploaderName, 'LAN Device');
+    const uploaderDevice = cleanName(req.body.uploaderDevice, uploaderName);
+    const uploaderDeviceType = cleanDeviceType(req.body.uploaderDeviceType);
 
     const newFiles: SharedFile[] = [];
 
     for (const file of reqFiles) {
       const fileId = path.basename(file.filename, path.extname(file.filename));
-      const originalName = Buffer.from(file.originalname, 'latin1').toString('utf8'); // fix UTF-8 filenames
+      // fix UTF-8 file names, drop any folder part and control characters
+      const originalName = cleanName(
+        path.basename(Buffer.from(file.originalname, 'latin1').toString('utf8').replace(/\\/g, '/')),
+        'file',
+        200
+      );
       const category = getFileCategory(file.mimetype, originalName.toLowerCase());
 
       const fileRecord: SharedFile = {
@@ -509,14 +495,26 @@ async function startServer() {
       files: newFiles,
     });
 
+    const startedAt = (req as express.Request & { startedAt?: number }).startedAt ?? Date.now();
+    logTransfer({
+      kind: 'upload',
+      fileName: newFiles.length === 1 ? newFiles[0].originalName : `${newFiles.length} files`,
+      fileCount: newFiles.length,
+      bytes: newFiles.reduce((sum, f) => sum + f.size, 0),
+      startedAt,
+      fromId: uploaderId,
+      fromName: uploaderName,
+      toId: HOST_ID,
+      toName: hostName(),
+    });
+
     res.json({ success: true, files: newFiles });
-  });
+    }
+  );
 
   // 4. File Download
   app.get('/api/files/:id/download', (req, res) => {
-    if (!hasPinAccess(req)) {
-      return res.status(403).json({ error: 'PIN required' });
-    }
+    if (!pinGuard(req, res)) return;
     const fileRecord = sharedFiles.get(req.params.id);
     if (!fileRecord) {
       return res.status(404).json({ error: 'File not found' });
@@ -527,15 +525,28 @@ async function startServer() {
       return res.status(404).json({ error: 'File content missing on disk' });
     }
 
-    fileRecord.downloads += 1;
+    const startedAt = Date.now();
+    const who = requestDevice(req);
+    res.on('finish', () => {
+      fileRecord.downloads += 1;
+      logTransfer({
+        kind: 'download',
+        fileName: fileRecord.originalName,
+        fileCount: 1,
+        bytes: fileRecord.size,
+        startedAt,
+        fromId: fileRecord.uploaderId,
+        fromName: fileRecord.uploaderName,
+        toId: who.id,
+        toName: who.name,
+      });
+    });
     res.download(filePath, fileRecord.originalName);
   });
 
   // 5. Direct File Preview / Streaming (For Photos, Videos, Music)
   app.get('/api/files/:id/preview', (req, res) => {
-    if (!hasPinAccess(req)) {
-      return res.status(403).send('PIN required');
-    }
+    if (!pinGuard(req, res)) return;
     const fileRecord = sharedFiles.get(req.params.id);
     if (!fileRecord) {
       return res.status(404).send('File not found');
@@ -549,6 +560,19 @@ async function startServer() {
     const stat = fs.statSync(filePath);
     const fileSize = stat.size;
     const range = req.headers.range;
+
+    // Only show harmless types inline. Anything else (HTML, SVG, scripts, ...)
+    // is sent as a download so it can never run inside Airfly's page.
+    const safeInline = /^(image\/(png|jpe?g|gif|webp|avif|bmp)|video\/[\w.+-]+|audio\/[\w.+-]+|text\/plain)$/i.test(
+      fileRecord.mimeType || ''
+    );
+    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox");
+    if (!safeInline) {
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', contentDisposition('attachment', fileRecord.originalName));
+      fs.createReadStream(filePath).pipe(res);
+      return;
+    }
 
     // Handle range header for video/audio streaming
     const rangeMatch = range ? /^bytes=(\d*)-(\d*)$/.exec(range.trim()) : null;
@@ -588,9 +612,7 @@ async function startServer() {
 
   // 6. Delete file
   app.delete('/api/files/:id', (req, res) => {
-    if (!hasPinAccess(req)) {
-      return res.status(403).json({ error: 'PIN required' });
-    }
+    if (!pinGuard(req, res)) return;
     const fileRecord = sharedFiles.get(req.params.id);
     if (!fileRecord) {
       return res.status(404).json({ error: 'File not found' });
@@ -619,9 +641,7 @@ async function startServer() {
   // POST /api/zip with {"fileIds": [...]}, or GET /api/zip?ids=a,b,c (a plain
   // link, so download managers such as the Android app's can fetch it)
   const sendZip = (req: express.Request, res: express.Response, fileIds: unknown) => {
-    if (!hasPinAccess(req)) {
-      return res.status(403).json({ error: 'PIN required' });
-    }
+    if (!pinGuard(req, res)) return;
     if (!Array.isArray(fileIds) || fileIds.length === 0) {
       return res.status(400).json({ error: 'No file IDs provided' });
     }
@@ -629,6 +649,7 @@ async function startServer() {
     const zip = new JSZip();
     const usedNames = new Set<string>();
     let count = 0;
+    let zipBytes = 0;
 
     for (const id of new Set(fileIds.filter((x): x is string => typeof x === 'string'))) {
       const fileRecord = sharedFiles.get(id);
@@ -645,6 +666,7 @@ async function startServer() {
           usedNames.add(entryName);
           zip.file(entryName, fs.createReadStream(filePath));
           fileRecord.downloads += 1;
+          zipBytes += fileRecord.size;
           count++;
         }
       }
@@ -655,6 +677,21 @@ async function startServer() {
     }
 
     const zipName = `Airfly_Bundle_${Date.now()}.zip`;
+    const startedAt = Date.now();
+    const who = requestDevice(req);
+    res.on('finish', () => {
+      logTransfer({
+        kind: 'zip',
+        fileName: zipName,
+        fileCount: count,
+        bytes: zipBytes,
+        startedAt,
+        fromId: HOST_ID,
+        fromName: hostName(),
+        toId: who.id,
+        toName: who.name,
+      });
+    });
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', contentDisposition('attachment', zipName));
     zip
@@ -681,9 +718,12 @@ async function startServer() {
   });
 
   app.post('/api/clipboard', (req, res) => {
-    const { text, uploaderName, uploaderDeviceType } = req.body;
-    if (!text || typeof text !== 'string') {
+    const { text, uploaderName, uploaderDeviceType } = req.body ?? {};
+    if (!text || typeof text !== 'string' || !text.trim()) {
       return res.status(400).json({ error: 'Invalid text' });
+    }
+    if (text.length > 50_000) {
+      return res.status(413).json({ error: 'Text is too long (max 50,000 characters)' });
     }
 
     const isUrl = /^https?:\/\/[^\s]+$/i.test(text.trim());
@@ -694,8 +734,8 @@ async function startServer() {
       text: text.trim(),
       type: isUrl ? 'url' : isCode ? 'code' : 'text',
       createdAt: new Date().toISOString(),
-      uploaderName: uploaderName || 'LAN Device',
-      uploaderDeviceType: uploaderDeviceType || 'pc',
+      uploaderName: cleanName(uploaderName, 'LAN Device'),
+      uploaderDeviceType: cleanDeviceType(uploaderDeviceType),
     };
 
     // Keep max 50 items in memory
@@ -725,9 +765,13 @@ async function startServer() {
   });
 
   // WebSocket Server Setup for Real-time LAN Peer Presence and Notifications
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
   server.on('upgrade', (request, socket, head) => {
+    if (!isAllowedHost(request.headers.host) || !isSameOrigin(request.headers.origin, request.headers.host)) {
+      socket.destroy();
+      return;
+    }
     if (request.url?.startsWith('/ws')) {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
@@ -744,6 +788,41 @@ async function startServer() {
     }
   }
 
+  function logTransfer(entry: Omit<TransferRecord, 'id' | 'durationMs' | 'speedBps' | 'at'> & { startedAt: number }) {
+    const { startedAt, ...rest } = entry;
+    const durationMs = Math.max(1, Date.now() - startedAt);
+    const record: TransferRecord = {
+      ...rest,
+      id: crypto.randomUUID(),
+      durationMs,
+      speedBps: Math.round(rest.bytes / (durationMs / 1000)),
+      at: new Date().toISOString(),
+    };
+    transfers.unshift(record);
+    if (transfers.length > 300) transfers.pop();
+    if (record.kind === 'upload') {
+      transferTotals.uploads += 1;
+      transferTotals.uploadedBytes += record.bytes;
+    } else {
+      transferTotals.downloads += 1;
+      transferTotals.downloadedBytes += record.bytes;
+    }
+    transferTotals.activeMs += durationMs;
+    // Ignore tiny files for the peak, their timing is mostly overhead
+    if (record.bytes >= 256 * 1024) {
+      transferTotals.peakSpeedBps = Math.max(transferTotals.peakSpeedBps, record.speedBps);
+    }
+    broadcast({ type: 'transfer:logged', transfer: record, stats: getTransferStats() });
+  }
+
+  /** The device making a request, from `?device=` / `x-airfly-device`. */
+  function requestDevice(req: express.Request): { id: string; name: string } {
+    const id = req.get('x-airfly-device') || (typeof req.query.device === 'string' ? req.query.device : '');
+    const device = id ? connectedDevices.get(id) : undefined;
+    if (device) return { id: device.id, name: device.name };
+    return { id: id || 'unknown', name: isLoopback(req) ? hostName() : `Device at ${socketIp(req)}` };
+  }
+
   function getDeviceList() {
     return Array.from(connectedDevices.values()).map((d) => ({
       id: d.id,
@@ -757,9 +836,7 @@ async function startServer() {
 
   wss.on('connection', (ws, req) => {
     let deviceId = '';
-    const forwarded = req.headers['x-forwarded-for'];
-    const forwardedIp = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
-    const clientIp = forwardedIp || req.socket.remoteAddress || '127.0.0.1';
+    const clientIp = socketIp(req) || '127.0.0.1';
 
     ws.on('message', (messageRaw) => {
       try {
@@ -767,12 +844,13 @@ async function startServer() {
 
         switch (msg.type) {
           case 'device:join': {
-            deviceId = msg.device.id || `dev-${Date.now()}`;
+            const joining = msg.device ?? {};
+            deviceId = cleanName(joining.id, `dev-${Date.now()}`, 64);
             const deviceRecord: ConnectedDevice = {
               id: deviceId,
-              name: msg.device.name || 'Unknown Device',
-              deviceType: msg.device.deviceType || 'pc',
-              os: msg.device.os || 'Unknown OS',
+              name: cleanName(joining.name, 'Unknown Device'),
+              deviceType: cleanDeviceType(joining.deviceType),
+              os: cleanName(joining.os, 'Unknown OS', 20),
               ip: clientIp,
               joinedAt: new Date().toISOString(),
               ws,
@@ -788,6 +866,8 @@ async function startServer() {
                 files: Array.from(sharedFiles.values()),
                 clipboard: clipboardItems,
                 pinEnabled: accessPin !== null,
+                transfers: transfers.slice(0, 200),
+                transferStats: getTransferStats(),
               })
             );
 
@@ -802,8 +882,8 @@ async function startServer() {
           case 'device:update-profile': {
             if (deviceId && connectedDevices.has(deviceId)) {
               const d = connectedDevices.get(deviceId)!;
-              d.name = msg.name || d.name;
-              d.deviceType = msg.deviceType || d.deviceType;
+              d.name = cleanName(msg.name, d.name);
+              d.deviceType = msg.deviceType ? cleanDeviceType(msg.deviceType) : d.deviceType;
               broadcast({
                 type: 'devices:updated',
                 devices: getDeviceList(),
@@ -909,7 +989,8 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found' });
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
@@ -940,14 +1021,99 @@ async function startServer() {
     }
     console.log('');
     console.log(`  Shared files are saved in: ${UPLOADS_DIR}`);
-    console.log('  Keep this window open while sharing. Close it to stop Airfly.');
+    console.log('  Close the Airfly window (or use the Quit button) to stop Airfly.');
     console.log('');
-    if (process.env.AIRFLY_NO_BROWSER !== '1') {
-      openBrowser(`http://localhost:${PORT}`);
-    }
+    openAppWindow(`http://localhost:${PORT}`, true);
   });
 
+  // Only one Airfly per computer: if one is already running, just show it
+  if (IS_DESKTOP_APP) {
+    const runningPort = await findRunningAirfly();
+    if (runningPort) {
+      openAppWindow(`http://localhost:${runningPort}`, false);
+      setTimeout(() => process.exit(0), 2000);
+      return;
+    }
+  }
+
   server.listen(PORT, '0.0.0.0');
+}
+
+/** Port of an Airfly that already runs on this computer, if any. */
+async function findRunningAirfly(): Promise<number | null> {
+  for (let port = PREFERRED_PORT; port < PREFERRED_PORT + 5; port++) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/network-info`, { signal: AbortSignal.timeout(700) });
+      const info = (await res.json()) as { desktopApp?: boolean };
+      if (info.desktopApp) return port;
+    } catch {
+      // nothing on this port
+    }
+  }
+  return null;
+}
+
+/** Finds Edge or Chrome, which can show Airfly in its own app window. */
+function findAppBrowser(): string | null {
+  const candidates: string[] = [];
+  if (process.platform === 'win32') {
+    const roots = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter(Boolean) as string[];
+    for (const root of roots) {
+      candidates.push(path.join(root, 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
+      candidates.push(path.join(root, 'Google', 'Chrome', 'Application', 'chrome.exe'));
+      candidates.push(path.join(root, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'));
+    }
+  } else if (process.platform === 'darwin') {
+    candidates.push(
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium'
+    );
+  } else {
+    for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge', 'brave-browser']) {
+      const found = spawnSync('which', [name], { encoding: 'utf8' });
+      if (found.status === 0 && found.stdout.trim()) candidates.push(found.stdout.trim());
+    }
+  }
+  return candidates.find((c) => fs.existsSync(c)) ?? null;
+}
+
+/**
+ * Opens Airfly in its own window (no address bar or tabs). When `quitOnClose`
+ * is set, closing that window also stops Airfly.
+ */
+function openAppWindow(url: string, quitOnClose: boolean) {
+  if (process.env.AIRFLY_NO_BROWSER === '1') return;
+  const browser = findAppBrowser();
+  if (!browser) {
+    openBrowser(url);
+    return;
+  }
+  const profileDir = path.join(
+    process.platform === 'win32' ? process.env.LOCALAPPDATA || os.homedir() : path.join(os.homedir(), '.config'),
+    'Airfly',
+    'window'
+  );
+  const startedAt = Date.now();
+  const child = spawn(
+    browser,
+    [
+      `--app=${url}`,
+      `--user-data-dir=${profileDir}`,
+      '--window-size=1280,860',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-features=Translate',
+    ],
+    { stdio: 'ignore' }
+  );
+  child.on('error', () => openBrowser(url));
+  child.on('exit', () => {
+    // A quick exit means the window was handed to an already open browser
+    // process, so the window is still there: keep running in that case.
+    if (quitOnClose && Date.now() - startedAt > 5000) process.exit(0);
+  });
 }
 
 function openBrowser(url: string) {

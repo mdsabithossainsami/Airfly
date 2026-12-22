@@ -1,13 +1,12 @@
 import React, { useRef } from 'react';
-import { Share2, Upload, Wifi, Bluetooth, Lock, Volume2, VolumeX, Maximize2, ShieldCheck, CheckCircle2, Smartphone, Laptop, Tablet, FolderPlus } from 'lucide-react';
-import { ConnectedDevice, ConnectionMode, UploadProgress } from '../types';
+import { Share2, Upload, Wifi, Lock, Volume2, VolumeX, Maximize2, ShieldCheck, CheckCircle2, Smartphone, Laptop, Tablet, FolderPlus } from 'lucide-react';
+import { ConnectedDevice, UploadProgress } from '../types';
 import { formatBytes } from '../utils/device';
 
 interface MinimalModeProps {
   onUploadFiles: (files: FileList | File[]) => void;
   connectedDevices: ConnectedDevice[];
   currentDeviceName: string;
-  connectionMode: ConnectionMode;
   pinProtected: boolean;
   onOpenPinSettings: () => void;
   soundEnabled: boolean;
@@ -22,7 +21,6 @@ export const MinimalMode: React.FC<MinimalModeProps> = ({
   onUploadFiles,
   connectedDevices,
   currentDeviceName,
-  connectionMode,
   pinProtected,
   onOpenPinSettings,
   soundEnabled,
@@ -73,7 +71,7 @@ export const MinimalMode: React.FC<MinimalModeProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-white tracking-tight">Airfly Minimal</h2>
-              <p className="text-[10px] text-slate-400 font-mono">AirDrop P2P Widget</p>
+              <p className="text-[10px] text-slate-400 font-mono">Compact view</p>
             </div>
           </div>
 
@@ -126,7 +124,7 @@ export const MinimalMode: React.FC<MinimalModeProps> = ({
 
           <div>
             <p className="font-bold text-white text-base">Tap or Drop Files</p>
-            <p className="text-xs text-slate-400 mt-0.5">Instant P2P LAN Transfer</p>
+            <p className="text-xs text-slate-400 mt-0.5">Instant sharing on your Wi-Fi</p>
           </div>
 
           <div className="flex items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
@@ -161,7 +159,7 @@ export const MinimalMode: React.FC<MinimalModeProps> = ({
           <div className="flex items-center justify-between text-xs text-slate-400 font-bold uppercase tracking-wider">
             <span>Connected Devices ({connectedDevices.length})</span>
             <span className="text-emerald-400 font-mono text-[10px]">
-              {connectionMode === 'bluetooth' ? 'Bluetooth BLE' : 'Wi-Fi P2P'}
+              Wi-Fi
             </span>
           </div>
 

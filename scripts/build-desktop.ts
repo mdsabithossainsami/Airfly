@@ -19,6 +19,7 @@ const targets = [
   { name: 'linux-arm64', bunTarget: 'bun-linux-arm64', file: 'Airfly-linux-arm64' },
 ];
 
+const version: string = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
 const filter = process.argv[2];
 const selected = filter ? targets.filter((t) => t.name.includes(filter)) : targets;
 if (selected.length === 0) {
@@ -59,6 +60,24 @@ fs.mkdirSync(path.join(root, 'release'), { recursive: true });
 for (const t of selected) {
   const outfile = path.join('release', t.file);
   console.log(`Building ${outfile} ...`);
-  await $`bun build app.ts --compile --minify --target=${t.bunTarget} --external vite --outfile ${outfile}`;
+  const extra: string[] = [];
+  if (t.bunTarget.includes('windows')) {
+    // No black console window: Airfly opens in its own window and has a Quit button.
+    extra.push('--windows-hide-console');
+  }
+  if (t.bunTarget.includes('windows') && process.platform === 'win32') {
+    // The icon and file details can only be set when building on Windows
+    // (the GitHub workflow does that); elsewhere the installer's shortcuts
+    // use scripts/windows/airfly.ico instead.
+    extra.push(
+      `--windows-icon=${path.join('scripts', 'windows', 'airfly.ico')}`,
+      '--windows-title=Airfly',
+      '--windows-publisher=Airfly',
+      `--windows-version=${version}.0`,
+      '--windows-description=Airfly - fast offline file sharing over Wi-Fi',
+      '--windows-copyright=Airfly'
+    );
+  }
+  await $`bun build app.ts --compile --minify --target=${t.bunTarget} --external vite ${extra} --outfile ${outfile}`;
 }
 console.log('Done. Executables are in release/.');

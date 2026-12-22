@@ -10,9 +10,23 @@ Fast, offline file, photo, camera and clipboard sharing between devices on the s
 - **Camera share:** take a photo with the device camera and share it right away.
 - **LAN clipboard:** send text, links or code snippets from one device to another.
 - **Live device list:** see which devices are connected right now (WebSocket based).
-- **QR connect:** scan a QR code with your phone to open Airfly on it.
-- **PIN protection:** set a 4-digit PIN that every device must enter before downloading, previewing or deleting files. The PIN is enforced by the server.
-- **Sound notifications, minimal mode, storage meter and transfer history.**
+- **Rename your device:** click the device name at the top (on any screen size) to give it a friendly name like "Office Laptop". Every device sees the new name right away.
+- **Transfer summary:** total sent and downloaded, number of transfers, average, live and peak speed.
+- **Activity log:** every upload and download with size, speed, duration, sender and receiver, with search and filters.
+- **Storage:** real free disk space on the computer running Airfly and how much Airfly uses.
+- **QR connect:** scan a QR code with your phone to open Airfly on it, or copy one of the listed addresses.
+- **PIN protection:** set a 4-digit PIN that every device must enter before downloading, previewing or deleting files. The PIN is enforced by the server, and too many wrong tries lock it for a while.
+- **Own app window:** the desktop app opens in its own window (no browser tab, no console window) with a Quit button.
+- **Sound notifications and a compact mode.**
+
+## Security
+
+- Works only on your local network; nothing is sent to the internet.
+- Optional server-side PIN with lockout after repeated wrong attempts (5 tries, then a growing wait).
+- Requests from other websites are refused (Origin check and DNS-rebinding protection), so a web page you visit cannot use Airfly behind your back.
+- Uploaded HTML, SVG and other active files are never opened inside Airfly; they are only downloaded.
+- Security headers (no framing, no MIME sniffing, no referrer), size limits for messages and clipboard text, cleaned-up file and device names.
+- Only the computer running the desktop app can quit it or see the folder path.
 
 ## Tech stack
 
@@ -23,11 +37,25 @@ Fast, offline file, photo, camera and clipboard sharing between devices on the s
 
 Airfly comes as a single-file app. Run it on **one** computer; every other device just opens it in a browser.
 
+### Windows: one-line install (recommended, no SmartScreen warning)
+
+Open **PowerShell** (press Start, type `PowerShell`, press Enter) and paste:
+
+```powershell
+irm https://raw.githubusercontent.com/mdsabithossainsami/Airfly/main/scripts/windows/install.ps1 | iex
+```
+
+This downloads the latest Airfly, installs it for your user (no admin rights), adds Desktop and Start Menu shortcuts and an entry in **Settings → Apps** for uninstalling, and starts it. Run the same line again to update.
+
+Why no warning? Windows SmartScreen shows "Windows protected your PC" for any app downloaded with a browser that is not signed with a paid code-signing certificate. Files that PowerShell downloads are not marked as "from the internet", so the warning does not appear. (If you download the zip with a browser instead, click **More info → Run anyway** once.)
+
+### Other computers and manual download
+
 1. Download the file for your computer from the [Releases](../../releases) page:
 
    | Computer | File |
    |----------|------|
-   | Windows (64-bit) | `Airfly-windows-x64.zip` |
+   | Windows (64-bit) | `Airfly-windows-x64.zip` (or the one-line install below) |
    | Mac with Apple Silicon (M1/M2/M3/M4) | `Airfly-macos-arm64.tar.gz` |
    | Mac with Intel chip | `Airfly-macos-x64.tar.gz` |
    | Linux (64-bit) | `Airfly-linux-x64.tar.gz` |
@@ -35,12 +63,12 @@ Airfly comes as a single-file app. Run it on **one** computer; every other devic
    | Android phone or tablet | `Airfly-android.apk` (see below) |
 
 2. Extract it and run the app:
-   - **Windows:** double-click **`Install-Airfly.bat`** to install Airfly with Desktop and Start Menu shortcuts (no admin rights needed), or just double-click `Airfly-windows-x64.exe` to run it without installing. If SmartScreen appears, click **More info → Run anyway**. Allow access on **private networks** when Windows Firewall asks.
+   - **Windows:** extract the zip, then double-click **`Install-Airfly.bat`** to install Airfly with Desktop and Start Menu shortcuts (no admin rights needed), or just double-click `Airfly-windows-x64.exe` to run it without installing. If SmartScreen appears, click **More info → Run anyway**. Allow access on **private networks** when Windows Firewall asks.
    - **macOS:** in Terminal run `xattr -d com.apple.quarantine Airfly-macos-*` once, then double-click the file (or run `./Airfly-macos-arm64`).
    - **Linux:** `chmod +x Airfly-linux-x64 && ./Airfly-linux-x64`
-3. Airfly opens in your browser automatically. The window shows the address for other devices, e.g. `http://192.168.1.5:3000`.
+3. Airfly opens in its own app window (using Microsoft Edge, Google Chrome or Brave, whichever is installed; otherwise your default browser). The **Devices** tab shows the address for other devices, e.g. `http://192.168.1.5:3000`.
 4. On phones, tablets and other computers on the **same Wi-Fi**, open that address (or scan the QR code in the app).
-5. Keep the Airfly window open while sharing; close it to stop.
+5. To stop Airfly, close its window or click the **Quit** (power) button. Opening Airfly again while it runs just brings up its window.
 
 Shared files are saved in the **Airfly Shared** folder in your home folder.
 
@@ -107,7 +135,8 @@ Copy `.env.example` to `.env` if you want to change the defaults:
 | `PORT`    | `3000`  | Port the server listens on. |
 | `APP_URL` | (empty) | Optional public URL shown in the connect dialog. |
 | `AIRFLY_DATA_DIR` | `uploads/` (dev) or `~/Airfly Shared` (app) | Folder where shared files are stored. |
-| `AIRFLY_NO_BROWSER` | (empty) | Set to `1` so the desktop app does not open a browser on start. |
+| `AIRFLY_NO_BROWSER` | (empty) | Set to `1` so the desktop app does not open a window on start. |
+| `AIRFLY_ALLOWED_HOSTS` | (empty) | Extra host names (comma separated) Airfly accepts, if you reach it by a custom name. IP addresses, `localhost` and `*.local` always work. |
 
 ## Project structure
 
@@ -116,6 +145,7 @@ server.ts               Express + WebSocket server (uploads, downloads, clipboar
 app.ts                  Entry point of the single-file desktop app
 scripts/build-desktop.ts  Builds the desktop apps for every platform
 scripts/build-android.sh  Builds the Android app
+scripts/windows/        Windows installers (install.ps1, Install-Airfly.bat) and the app icon
 android/                Android app (connects to Airfly on a computer)
 public/                 App icon, PWA manifest and service worker
 src/App.tsx             Main app state and layout
@@ -127,5 +157,5 @@ uploads/                Shared files are stored here in development (git-ignored
 
 ## Notes
 
-- Shared files, clipboard items and the PIN are kept in memory. Restarting the server clears the list (uploaded files remain on disk).
-- The **Network Scanner**, **Wi-Fi scanner** and **Bluetooth** panels currently show demo data; browsers cannot scan networks or other devices directly.
+- Shared files, clipboard items, the activity log and the PIN are kept in memory. Restarting the server clears them (uploaded files remain on disk).
+- The apps are not code-signed. On Windows use the one-line PowerShell install to avoid the SmartScreen warning; fully removing it for browser downloads needs a paid code-signing certificate.
