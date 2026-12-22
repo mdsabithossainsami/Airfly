@@ -32,47 +32,19 @@ export default function App() {
   // Sound & PIN Security & Minimal Mode States
   const [soundEnabledState, setSoundEnabledState] = useState(true);
   const [pinProtected, setPinProtected] = useState(false);
-  const [correctPin, setCorrectPin] = useState('1234');
+  // PIN this browser has verified with the server (kept for the browser session only)
+  const [verifiedPin, setVerifiedPinState] = useState<string | null>(() => sessionStorage.getItem('airfly_pin'));
+  const setVerifiedPin = (pin: string | null) => {
+    if (pin) sessionStorage.setItem('airfly_pin', pin);
+    else sessionStorage.removeItem('airfly_pin');
+    setVerifiedPinState(pin);
+  };
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
   const [isSettingPinModal, setIsSettingPinModal] = useState(false);
-  const [pendingPinCallback, setPendingPinCallback] = useState<(() => void) | null>(null);
+  const [pendingPinCallback, setPendingPinCallback] = useState<((pin: string) => void) | null>(null);
   const [isMinimalMode, setIsMinimalMode] = useState(false);
 
-  const [historyItems, setHistoryItems] = useState<ShareHistoryItem[]>([
-    {
-      id: 'log-1',
-      title: 'Project_Presentation_2026.pdf',
-      sizeBytes: 14.2 * 1024 * 1024,
-      type: 'file',
-      direction: 'sent',
-      channel: 'Wi-Fi LAN',
-      timestamp: new Date(Date.now() - 1000 * 60 * 12).toISOString(),
-      targetDeviceName: 'Galaxy S24 Ultra',
-      status: 'completed',
-    },
-    {
-      id: 'log-2',
-      title: 'Airfly_Camera_Capture_8921.jpg',
-      sizeBytes: 3.8 * 1024 * 1024,
-      type: 'photo',
-      direction: 'sent',
-      channel: 'Wi-Fi LAN',
-      timestamp: new Date(Date.now() - 1000 * 60 * 35).toISOString(),
-      targetDeviceName: 'All LAN Peers',
-      status: 'completed',
-    },
-    {
-      id: 'log-3',
-      title: 'Ble_Audio_Sample.mp3',
-      sizeBytes: 8.5 * 1024 * 1024,
-      type: 'bluetooth',
-      direction: 'sent',
-      channel: 'Bluetooth BLE',
-      timestamp: new Date(Date.now() - 1000 * 60 * 120).toISOString(),
-      targetDeviceName: 'MacBook Air M2',
-      status: 'completed',
-    },
-  ]);
+  const [historyItems, setHistoryItems] = useState<ShareHistoryItem[]>([]);
 
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('wifi');
   const [mainSection, setMainSection] = useState<'files' | 'devices' | 'tools' | 'storage' | 'history'>('files');
@@ -93,16 +65,47 @@ export default function App() {
     showToast(next ? 'Sound push notifications enabled' : 'Sound notifications muted');
   };
 
+  const disablePin = (currentPin: string) => {
+    fetch('/api/pin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: null, currentPin }),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error('PIN rejected');
+        setPinProtected(false);
+        setVerifiedPin(null);
+        showToast('PIN Protection disabled for LAN transfers');
+        playPopChime();
+      })
+      .catch(() => {
+        setVerifiedPin(null);
+        showToast('Could not disable PIN. Please verify the PIN again.');
+        playAlertChime();
+      });
+  };
+
   const handleOpenPinSettings = () => {
     if (!pinProtected) {
       setIsSettingPinModal(true);
       setIsPinModalOpen(true);
       playAlertChime();
+    } else if (verifiedPin) {
+      disablePin(verifiedPin);
     } else {
-      setPinProtected(false);
-      showToast('PIN Protection disabled for LAN transfers');
-      playPopChime();
+      // Ask for the current PIN first, then turn protection off
+      playAlertChime();
+      setPendingPinCallback(() => (pin: string) => disablePin(pin));
+      setIsSettingPinModal(false);
+      setIsPinModalOpen(true);
     }
+  };
+
+  // Called when the server rejects a request because the PIN is missing or wrong
+  const handlePinRejected = () => {
+    setVerifiedPin(null);
+    showToast('PIN required. Please enter the Airfly PIN.');
+    playAlertChime();
   };
 
   const recordHistoryItem = (item: Omit<ShareHistoryItem, 'id' | 'timestamp' | 'status'>) => {
@@ -122,16 +125,19 @@ export default function App() {
   };
 
   // Check PIN if protection active
-  const requirePinProtection = (action: () => void) => {
-    if (pinProtected) {
+  // `action` receives the PIN to send to the server (null when protection is off)
+  const requirePinProtection = (action: (pin: string | null) => void) => {
+    if (pinProtected && !verifiedPin) {
       playAlertChime();
       setPendingPinCallback(() => action);
       setIsSettingPinModal(false);
       setIsPinModalOpen(true);
     } else {
-      action();
+      action(pinProtected ? verifiedPin : null);
     }
   };
+
+  const pinQuery = pinProtected && verifiedPin ? `?pin=${encodeURIComponent(verifiedPin)}` : '';
 
   // Auto detect offline state & fallback to Bluetooth mode
   useEffect(() => {
@@ -176,7 +182,10 @@ export default function App() {
   useEffect(() => {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws`;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let closedByEffect = false;
 
+    const connect = () => {
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
@@ -200,6 +209,13 @@ export default function App() {
             setConnectedDevices(msg.devices || []);
             setSharedFiles(msg.files || []);
             setClipboardItems(msg.clipboard || []);
+            setPinProtected(Boolean(msg.pinEnabled));
+            if (!msg.pinEnabled) setVerifiedPin(null);
+            break;
+
+          case 'pin:updated':
+            setPinProtected(Boolean(msg.enabled));
+            if (!msg.enabled) setVerifiedPin(null);
             break;
 
           case 'devices:updated':
@@ -248,10 +264,19 @@ export default function App() {
 
     ws.onclose = () => {
       setIsConnected(false);
+      // Try to reconnect if the server restarted or the network dropped
+      if (!closedByEffect) {
+        reconnectTimer = setTimeout(connect, 2000);
+      }
+    };
     };
 
+    connect();
+
     return () => {
-      ws.close();
+      closedByEffect = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      wsRef.current?.close();
     };
   }, [currentDevice.id]);
 
@@ -366,9 +391,9 @@ export default function App() {
 
   // Download single file
   const handleDownloadFile = (file: SharedFile) => {
-    requirePinProtection(() => {
+    requirePinProtection((pin) => {
       const link = document.createElement('a');
-      link.href = `/api/files/${file.id}/download`;
+      link.href = `/api/files/${file.id}/download${pin ? `?pin=${encodeURIComponent(pin)}` : ''}`;
       link.download = file.originalName;
       document.body.appendChild(link);
       link.click();
@@ -379,18 +404,25 @@ export default function App() {
 
   // Bulk ZIP download
   const handleDownloadZip = (fileIds: string[]) => {
-    requirePinProtection(() => {
+    requirePinProtection((pin) => {
       fetch('/api/zip', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(pin ? { 'x-airfly-pin': pin } : {}) },
         body: JSON.stringify({ fileIds }),
       })
-        .then((res) => res.blob())
+        .then((res) => {
+          if (res.status === 403) {
+            handlePinRejected();
+            throw new Error('PIN required');
+          }
+          if (!res.ok) throw new Error(`ZIP request failed (${res.status})`);
+          return res.blob();
+        })
         .then((blob) => {
           const url = window.URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `LAN_Share_Files_${Date.now()}.zip`;
+          a.download = `Airfly_Files_${Date.now()}.zip`;
           document.body.appendChild(a);
           a.click();
           document.body.removeChild(a);
@@ -402,15 +434,26 @@ export default function App() {
   };
 
   // Delete file
+  const deleteFiles = (ids: string[], pin: string | null) => {
+    ids.forEach((id) => {
+      fetch(`/api/files/${id}`, {
+        method: 'DELETE',
+        headers: pin ? { 'x-airfly-pin': pin } : {},
+      })
+        .then((res) => {
+          if (res.status === 403) handlePinRejected();
+        })
+        .catch((err) => console.error('Delete file error:', err));
+    });
+  };
+
   const handleDeleteFile = (id: string) => {
-    fetch(`/api/files/${id}`, { method: 'DELETE' }).catch((err) =>
-      console.error('Delete file error:', err)
-    );
+    requirePinProtection((pin) => deleteFiles([id], pin));
   };
 
   // Delete multiple files
   const handleDeleteMultipleFiles = (ids: string[]) => {
-    ids.forEach((id) => handleDeleteFile(id));
+    requirePinProtection((pin) => deleteFiles(ids, pin));
   };
 
   // Add Clipboard item
@@ -598,6 +641,7 @@ export default function App() {
                 onDeleteFile={handleDeleteFile}
                 onDeleteMultipleFiles={handleDeleteMultipleFiles}
                 onOpenPhotoLightbox={(id) => setActivePhotoId(id)}
+                previewQuery={pinQuery}
               />
             </div>
           )}
@@ -681,7 +725,15 @@ export default function App() {
       <PinModal
         isOpen={isPinModalOpen}
         onClose={() => setIsPinModalOpen(false)}
-        correctPin={correctPin}
+        onVerify={(pin) =>
+          fetch('/api/pin/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin }),
+          })
+            .then((res) => res.json())
+            .then((data) => Boolean(data.ok))
+        }
         isSettingPin={isSettingPinModal}
         title={isSettingPinModal ? 'Set 4-Digit Security PIN' : 'Enter Airfly Security PIN'}
         description={
@@ -690,16 +742,29 @@ export default function App() {
             : 'PIN verification active. Enter your PIN to proceed.'
         }
         onPinConfigured={(newPin) => {
-          setCorrectPin(newPin);
-          setPinProtected(true);
-          showToast('4-Digit Security PIN active!');
-          playSuccessChime();
+          fetch('/api/pin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin: newPin, currentPin: verifiedPin }),
+          })
+            .then((res) => {
+              if (!res.ok) throw new Error('PIN not saved');
+              setVerifiedPin(newPin);
+              setPinProtected(true);
+              showToast('4-Digit Security PIN active on all devices!');
+              playSuccessChime();
+            })
+            .catch(() => {
+              showToast('Could not save the PIN. Please try again.');
+              playAlertChime();
+            });
         }}
-        onSuccess={() => {
+        onSuccess={(pin) => {
+          setVerifiedPin(pin);
           showToast('PIN Verified!');
           playSuccessChime();
           if (pendingPinCallback) {
-            pendingPinCallback();
+            pendingPinCallback(pin);
             setPendingPinCallback(null);
           }
         }}
@@ -718,6 +783,7 @@ export default function App() {
         activeFileId={activePhotoId}
         onClose={() => setActivePhotoId(null)}
         onDownload={handleDownloadFile}
+        previewQuery={pinQuery}
       />
 
       {/* Footer */}

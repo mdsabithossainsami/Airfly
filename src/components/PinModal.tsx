@@ -4,8 +4,9 @@ import { ShieldCheck, Lock, KeyRound, X, Check, AlertCircle } from 'lucide-react
 interface PinModalProps {
   isOpen: boolean;
   onClose: () => void;
-  correctPin: string;
-  onSuccess: () => void;
+  /** Checks the entered PIN (on the server). Resolves true if it is correct. */
+  onVerify: (pin: string) => Promise<boolean>;
+  onSuccess: (pin: string) => void;
   title?: string;
   description?: string;
   isSettingPin?: boolean;
@@ -15,7 +16,7 @@ interface PinModalProps {
 export const PinModal: React.FC<PinModalProps> = ({
   isOpen,
   onClose,
-  correctPin,
+  onVerify,
   onSuccess,
   title = 'PIN Verification Required',
   description = 'Enter the 4-digit Airfly Security PIN to complete transfer.',
@@ -24,6 +25,7 @@ export const PinModal: React.FC<PinModalProps> = ({
 }) => {
   const [pin, setPin] = useState(['', '', '', '']);
   const [error, setError] = useState(false);
+  const [checking, setChecking] = useState(false);
 
   if (!isOpen) return null;
 
@@ -50,8 +52,9 @@ export const PinModal: React.FC<PinModalProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (checking) return;
     const entered = pin.join('');
 
     if (entered.length < 4) {
@@ -66,8 +69,12 @@ export const PinModal: React.FC<PinModalProps> = ({
       return;
     }
 
-    if (entered === correctPin) {
-      onSuccess();
+    setChecking(true);
+    const ok = await onVerify(entered).catch(() => false);
+    setChecking(false);
+
+    if (ok) {
+      onSuccess(entered);
       setPin(['', '', '', '']);
       onClose();
     } else {
@@ -139,6 +146,7 @@ export const PinModal: React.FC<PinModalProps> = ({
             </button>
             <button
               type="submit"
+              disabled={checking}
               className="flex-1 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all shadow-lg shadow-indigo-600/30 cursor-pointer flex items-center justify-center gap-1.5"
             >
               <Check className="w-4 h-4" />

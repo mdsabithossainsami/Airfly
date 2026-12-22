@@ -26,7 +26,7 @@ export const NetworkScanner: React.FC<NetworkScannerProps> = ({
   // Air Wi-Fi SSIDs State
   const [wifiNetworks, setWifiNetworks] = useState<WifiAccessPoint[]>([]);
   const [isScanningAir, setIsScanningAir] = useState<boolean>(false);
-  const [activeSsid, setActiveSsid] = useState<string>('PulseLAN_Mesh_5G');
+  const [activeSsid, setActiveSsid] = useState<string>('Airfly_Mesh_5G');
 
   const autoRefreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -320,7 +320,7 @@ export const NetworkScanner: React.FC<NetworkScannerProps> = ({
                         </p>
                         {device.isLanPeer && (
                           <span className="text-[9px] font-bold uppercase tracking-wider bg-indigo-500/20 text-indigo-400 px-2 py-0.5 rounded-full border border-indigo-500/30 shrink-0">
-                            PulseLAN Peer
+                            Airfly Peer
                           </span>
                         )}
                       </div>
