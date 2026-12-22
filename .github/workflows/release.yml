@@ -1,10 +1,14 @@
 name: Build desktop apps
 
 # Builds the single-file Airfly app for Windows, macOS and Linux.
-# - When a release is published, the apps are attached to that release.
+# - Pushing a version tag (e.g. v1.0.0) creates a GitHub release for it, with
+#   .github/RELEASE_NOTES.md as its description and the apps attached.
+# - When a release is published by hand, the apps are attached to that release.
 # - It can also be started by hand (Actions tab -> "Run workflow"); the apps
 #   are then available as a downloadable artifact of the run.
 on:
+  push:
+    tags: ['v*']
   release:
     types: [published]
   workflow_dispatch:
@@ -58,3 +62,18 @@ jobs:
         run: |
           gh release upload "${{ github.event.release.tag_name }}" \
             release/*.zip release/*.tar.gz release/SHA256SUMS.txt --clobber
+
+      - name: Create release from tag
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release/*.zip release/*.tar.gz release/SHA256SUMS.txt --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              release/*.zip release/*.tar.gz release/SHA256SUMS.txt \
+              --title "Airfly $GITHUB_REF_NAME" \
+              --notes-file .github/RELEASE_NOTES.md \
+              --verify-tag --latest
+          fi
