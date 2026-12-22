@@ -17,7 +17,29 @@ permissions:
   contents: write
 
 jobs:
+  # Windows only lets the app icon and file details be set when building on Windows
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build Windows app
+        run: bun run build:desktop windows
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airfly-windows-exe
+          path: release/Airfly-windows-x64.exe
+
   build:
+    needs: windows
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +56,12 @@ jobs:
 
       - name: Build desktop apps
         run: bun run build:desktop
+
+      - name: Use the Windows build (with icon and file details)
+        uses: actions/download-artifact@v4
+        with:
+          name: airfly-windows-exe
+          path: release
 
       - name: Install Android build tools
         run: |
@@ -60,8 +88,8 @@ jobs:
       - name: Package
         run: |
           cd release
-          cp ../scripts/windows/Install-Airfly.bat .
-          zip -9 Airfly-windows-x64.zip Airfly-windows-x64.exe Install-Airfly.bat
+          cp ../scripts/windows/Install-Airfly.bat ../scripts/windows/airfly.ico .
+          zip -9 Airfly-windows-x64.zip Airfly-windows-x64.exe Install-Airfly.bat airfly.ico
           for f in Airfly-macos-arm64 Airfly-macos-x64 Airfly-linux-x64 Airfly-linux-arm64; do
             chmod +x "$f"
             tar -czf "$f.tar.gz" "$f"

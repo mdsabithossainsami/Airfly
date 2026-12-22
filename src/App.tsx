@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { Share2, Wifi, Camera, HardDrive, History } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Share2, MonitorSmartphone, ClipboardList, Activity, HardDrive, Power } from 'lucide-react';
 import { Header } from './components/Header';
 import { QrModal } from './components/QrModal';
 import { DeviceRadar } from './components/DeviceRadar';
@@ -8,18 +8,27 @@ import { FileGallery } from './components/FileGallery';
 import { LanClipboard } from './components/LanClipboard';
 import { PhotoLightbox } from './components/PhotoLightbox';
 import { StorageStats } from './components/StorageStats';
-import { BluetoothTransfer } from './components/BluetoothTransfer';
-import { NetworkScanner } from './components/NetworkScanner';
 import { CameraShare } from './components/CameraShare';
 import { ShareHistory } from './components/ShareHistory';
 import { PinModal } from './components/PinModal';
 import { MinimalMode } from './components/MinimalMode';
-import { 
-  ConnectedDevice, SharedFile, ClipboardItem, NetworkInfo, 
-  UploadProgress, FilterTab, ConnectionMode, ShareHistoryItem 
+import { TransferSummary } from './components/TransferSummary';
+import { RenameDeviceModal } from './components/RenameDeviceModal';
+import { ConnectCard } from './components/ConnectCard';
+import {
+  ConnectedDevice,
+  SharedFile,
+  ClipboardItem,
+  NetworkInfo,
+  UploadProgress,
+  FilterTab,
+  TransferRecord,
+  TransferStats,
 } from './types';
-import { detectDeviceDetails, formatBytes } from './utils/device';
+import { detectDeviceDetails, formatBytes, formatSpeed } from './utils/device';
 import { playSuccessChime, playPopChime, playAlertChime, setSoundEnabled } from './utils/sound';
+
+type Section = 'files' | 'devices' | 'tools' | 'activity' | 'storage';
 
 export default function App() {
   const [currentDevice, setCurrentDevice] = useState(() => detectDeviceDetails());
@@ -28,8 +37,10 @@ export default function App() {
   const [sharedFiles, setSharedFiles] = useState<SharedFile[]>([]);
   const [clipboardItems, setClipboardItems] = useState<ClipboardItem[]>([]);
   const [uploadsProgress, setUploadsProgress] = useState<UploadProgress[]>([]);
-  
-  // Sound & PIN Security & Minimal Mode States
+  const [transfers, setTransfers] = useState<TransferRecord[]>([]);
+  const [transferStats, setTransferStats] = useState<TransferStats | null>(null);
+
+  // Sound, PIN and view settings
   const [soundEnabledState, setSoundEnabledState] = useState(true);
   const [pinProtected, setPinProtected] = useState(false);
   // PIN this browser has verified with the server (kept for the browser session only)
@@ -43,11 +54,10 @@ export default function App() {
   const [isSettingPinModal, setIsSettingPinModal] = useState(false);
   const [pendingPinCallback, setPendingPinCallback] = useState<((pin: string) => void) | null>(null);
   const [isMinimalMode, setIsMinimalMode] = useState(false);
+  const [isRenameOpen, setIsRenameOpen] = useState(false);
+  const [hasQuit, setHasQuit] = useState(false);
 
-  const [historyItems, setHistoryItems] = useState<ShareHistoryItem[]>([]);
-
-  const [connectionMode, setConnectionMode] = useState<ConnectionMode>('wifi');
-  const [mainSection, setMainSection] = useState<'files' | 'devices' | 'tools' | 'storage' | 'history'>('files');
+  const [mainSection, setMainSection] = useState<Section>('files');
   const [activeTab, setActiveTab] = useState<FilterTab>('all');
   const [activePhotoId, setActivePhotoId] = useState<string | null>(null);
   const [isQrModalOpen, setIsQrModalOpen] = useState<boolean>(false);
@@ -55,14 +65,21 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
-  const scannerRef = useRef<HTMLDivElement | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  // Show auto-expiring toast notifications
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToastMessage(null), 3500);
+  };
 
   const toggleSound = () => {
     const next = !soundEnabledState;
     setSoundEnabledState(next);
     setSoundEnabled(next);
     if (next) playPopChime();
-    showToast(next ? 'Sound push notifications enabled' : 'Sound notifications muted');
+    showToast(next ? 'Sounds on' : 'Sounds muted');
   };
 
   const disablePin = (currentPin: string) => {
@@ -75,12 +92,12 @@ export default function App() {
         if (!res.ok) throw new Error('PIN rejected');
         setPinProtected(false);
         setVerifiedPin(null);
-        showToast('PIN Protection disabled for LAN transfers');
+        showToast('PIN protection turned off');
         playPopChime();
       })
       .catch(() => {
         setVerifiedPin(null);
-        showToast('Could not disable PIN. Please verify the PIN again.');
+        showToast('Could not turn off the PIN. Please enter the PIN again.');
         playAlertChime();
       });
   };
@@ -108,23 +125,6 @@ export default function App() {
     playAlertChime();
   };
 
-  const recordHistoryItem = (item: Omit<ShareHistoryItem, 'id' | 'timestamp' | 'status'>) => {
-    const newLog: ShareHistoryItem = {
-      id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-      timestamp: new Date().toISOString(),
-      status: 'completed',
-      ...item,
-    };
-    setHistoryItems((prev) => [newLog, ...prev]);
-  };
-
-  // Show auto-expiring toast notifications
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
-  };
-
-  // Check PIN if protection active
   // `action` receives the PIN to send to the server (null when protection is off)
   const requirePinProtection = (action: (pin: string | null) => void) => {
     if (pinProtected && !verifiedPin) {
@@ -139,38 +139,7 @@ export default function App() {
 
   const pinQuery = pinProtected && verifiedPin ? `?pin=${encodeURIComponent(verifiedPin)}` : '';
 
-  // Auto detect offline state & fallback to Bluetooth mode
-  useEffect(() => {
-    const handleOffline = () => {
-      setConnectionMode('bluetooth');
-      showToast('Wi-Fi connection unavailable — switched to Bluetooth Mode!');
-    };
-
-    const handleOnline = () => {
-      setConnectionMode('wifi');
-      showToast('Wi-Fi reconnected — LAN Mode restored.');
-    };
-
-    window.addEventListener('offline', handleOffline);
-    window.addEventListener('online', handleOnline);
-
-    return () => {
-      window.removeEventListener('offline', handleOffline);
-      window.removeEventListener('online', handleOnline);
-    };
-  }, []);
-
-  // Scroll to network scanner
-  const handleScrollToScanner = () => {
-    setMainSection('devices');
-    setTimeout(() => {
-      if (scannerRef.current) {
-        scannerRef.current.scrollIntoView({ behavior: 'smooth' });
-      }
-    }, 100);
-  };
-
-  // 1. Fetch LAN Network Info
+  // 1. Network info (addresses for other devices, version, desktop app)
   useEffect(() => {
     fetch('/api/network-info')
       .then((res) => res.json())
@@ -178,7 +147,7 @@ export default function App() {
       .catch((err) => console.error('Error fetching network info:', err));
   }, []);
 
-  // 2. Establish WebSocket Connection
+  // 2. Live connection to the server
   useEffect(() => {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws`;
@@ -186,89 +155,85 @@ export default function App() {
     let closedByEffect = false;
 
     const connect = () => {
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
 
-    ws.onopen = () => {
-      setIsConnected(true);
-      // Join device profile
-      ws.send(
-        JSON.stringify({
-          type: 'device:join',
-          device: currentDevice,
-        })
-      );
-    };
+      ws.onopen = () => {
+        setIsConnected(true);
+        ws.send(JSON.stringify({ type: 'device:join', device: currentDevice }));
+      };
 
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
 
-        switch (msg.type) {
-          case 'init:state':
-            setConnectedDevices(msg.devices || []);
-            setSharedFiles(msg.files || []);
-            setClipboardItems(msg.clipboard || []);
-            setPinProtected(Boolean(msg.pinEnabled));
-            if (!msg.pinEnabled) setVerifiedPin(null);
-            break;
+          switch (msg.type) {
+            case 'init:state':
+              setConnectedDevices(msg.devices || []);
+              setSharedFiles(msg.files || []);
+              setClipboardItems(msg.clipboard || []);
+              setTransfers(msg.transfers || []);
+              setTransferStats(msg.transferStats || null);
+              setPinProtected(Boolean(msg.pinEnabled));
+              if (!msg.pinEnabled) setVerifiedPin(null);
+              break;
 
-          case 'pin:updated':
-            setPinProtected(Boolean(msg.enabled));
-            if (!msg.enabled) setVerifiedPin(null);
-            break;
+            case 'pin:updated':
+              setPinProtected(Boolean(msg.enabled));
+              if (!msg.enabled) setVerifiedPin(null);
+              break;
 
-          case 'devices:updated':
-            setConnectedDevices(msg.devices || []);
-            break;
+            case 'devices:updated':
+              setConnectedDevices(msg.devices || []);
+              break;
 
-          case 'files:added':
-            setSharedFiles((prev) => {
-              const newFiles = msg.files as SharedFile[];
-              const existingIds = new Set(prev.map((f) => f.id));
-              const filtered = newFiles.filter((f) => !existingIds.has(f.id));
-              if (filtered.length > 0) {
-                showToast(`New file shared over LAN: ${filtered[0].originalName}`);
-                playSuccessChime();
-              }
-              return [...filtered, ...prev];
-            });
-            break;
+            case 'transfer:logged':
+              setTransfers((prev) => [msg.transfer, ...prev.filter((t) => t.id !== msg.transfer.id)].slice(0, 300));
+              setTransferStats(msg.stats || null);
+              break;
 
-          case 'file:deleted':
-            setSharedFiles((prev) => prev.filter((f) => f.id !== msg.fileId));
-            break;
+            case 'files:added':
+              setSharedFiles((prev) => {
+                const newFiles = msg.files as SharedFile[];
+                const existingIds = new Set(prev.map((f) => f.id));
+                const filtered = newFiles.filter((f) => !existingIds.has(f.id));
+                if (filtered.length > 0 && filtered[0].uploaderId !== currentDevice.id) {
+                  showToast(`${filtered[0].uploaderName} shared ${filtered[0].originalName}`);
+                  playSuccessChime();
+                }
+                return [...filtered, ...prev];
+              });
+              break;
 
-          case 'clipboard:added':
-            setClipboardItems((prev) => [msg.item, ...prev.filter((c) => c.id !== msg.item.id)]);
-            showToast(`New LAN clip shared by ${msg.item.uploaderName}`);
-            playPopChime();
-            break;
+            case 'file:deleted':
+              setSharedFiles((prev) => prev.filter((f) => f.id !== msg.fileId));
+              break;
 
-          case 'clipboard:deleted':
-            setClipboardItems((prev) => prev.filter((c) => c.id !== msg.id));
-            break;
+            case 'clipboard:added':
+              setClipboardItems((prev) => [msg.item, ...prev.filter((c) => c.id !== msg.item.id)]);
+              showToast(`New clip from ${msg.item.uploaderName}`);
+              playPopChime();
+              break;
 
-          case 'direct:incoming-transfer':
-            showToast(`Direct transfer request from ${msg.fromDevice?.name || 'LAN device'}`);
-            playAlertChime();
-            break;
+            case 'clipboard:deleted':
+              setClipboardItems((prev) => prev.filter((c) => c.id !== msg.id));
+              break;
 
-          default:
-            break;
+            default:
+              break;
+          }
+        } catch (err) {
+          console.error('Error processing WS message:', err);
         }
-      } catch (err) {
-        console.error('Error processing WS message:', err);
-      }
-    };
+      };
 
-    ws.onclose = () => {
-      setIsConnected(false);
-      // Try to reconnect if the server restarted or the network dropped
-      if (!closedByEffect) {
-        reconnectTimer = setTimeout(connect, 2000);
-      }
-    };
+      ws.onclose = () => {
+        setIsConnected(false);
+        // Try to reconnect if the server restarted or the network dropped
+        if (!closedByEffect) {
+          reconnectTimer = setTimeout(connect, 2000);
+        }
+      };
     };
 
     connect();
@@ -280,31 +245,28 @@ export default function App() {
     };
   }, [currentDevice.id]);
 
-  // Update profile handler
+  // Rename this device everywhere
   const handleUpdateDeviceName = (newName: string) => {
-    const updated = { ...currentDevice, name: newName };
-    setCurrentDevice(updated);
+    setCurrentDevice((prev) => ({ ...prev, name: newName }));
     localStorage.setItem('lanshare_device_name', newName);
 
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(
-        JSON.stringify({
-          type: 'device:update-profile',
-          name: newName,
-          deviceType: currentDevice.deviceType,
-        })
+        JSON.stringify({ type: 'device:update-profile', name: newName, deviceType: currentDevice.deviceType })
       );
     }
+    showToast(`This device is now called "${newName}"`);
+    playPopChime();
   };
 
-  // Upload Files Handler with XHR Progress
+  // Upload files with progress and speed
   const handleUploadFiles = (files: FileList | File[]) => {
     const fileArray = Array.from(files);
     if (fileArray.length === 0) return;
 
     fileArray.forEach((file) => {
       const uploadId = Date.now().toString() + Math.random().toString(36).substring(2, 6);
-      
+
       const newProgress: UploadProgress = {
         id: uploadId,
         fileName: file.name,
@@ -318,14 +280,14 @@ export default function App() {
       setUploadsProgress((prev) => [newProgress, ...prev]);
 
       const formData = new FormData();
-      formData.append('files', file);
       formData.append('uploaderId', currentDevice.id);
       formData.append('uploaderName', currentDevice.name);
       formData.append('uploaderDevice', currentDevice.name);
       formData.append('uploaderDeviceType', currentDevice.deviceType);
+      formData.append('files', file);
 
       const xhr = new XMLHttpRequest();
-      let startTime = Date.now();
+      const startTime = Date.now();
 
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) {
@@ -335,14 +297,7 @@ export default function App() {
 
           setUploadsProgress((prev) =>
             prev.map((item) =>
-              item.id === uploadId
-                ? {
-                    ...item,
-                    bytesUploaded: e.loaded,
-                    percentage,
-                    speedBytesPerSec: speed,
-                  }
-                : item
+              item.id === uploadId ? { ...item, bytesUploaded: e.loaded, percentage, speedBytesPerSec: speed } : item
             )
           );
         }
@@ -350,37 +305,25 @@ export default function App() {
 
       xhr.onload = () => {
         if (xhr.status >= 200 && xhr.status < 300) {
+          const seconds = Math.max((Date.now() - startTime) / 1000, 0.001);
           setUploadsProgress((prev) =>
-            prev.map((item) =>
-              item.id === uploadId ? { ...item, status: 'completed', percentage: 100 } : item
-            )
+            prev.map((item) => (item.id === uploadId ? { ...item, status: 'completed', percentage: 100 } : item))
           );
+          showToast(`Sent ${file.name} · ${formatBytes(file.size)} at ${formatSpeed(file.size / seconds)}`);
           playSuccessChime();
-          recordHistoryItem({
-            title: file.name,
-            sizeBytes: file.size,
-            type: file.type.startsWith('image/') ? 'photo' : 'file',
-            direction: 'sent',
-            channel: connectionMode === 'bluetooth' ? 'Bluetooth BLE' : 'Wi-Fi LAN',
-            targetDeviceName: 'LAN Connected Peers',
-          });
           setTimeout(() => {
             setUploadsProgress((prev) => prev.filter((item) => item.id !== uploadId));
           }, 3000);
         } else {
           setUploadsProgress((prev) =>
-            prev.map((item) =>
-              item.id === uploadId ? { ...item, status: 'error', errorMessage: 'Upload failed' } : item
-            )
+            prev.map((item) => (item.id === uploadId ? { ...item, status: 'error', errorMessage: 'Upload failed' } : item))
           );
         }
       };
 
       xhr.onerror = () => {
         setUploadsProgress((prev) =>
-          prev.map((item) =>
-            item.id === uploadId ? { ...item, status: 'error', errorMessage: 'Network error' } : item
-          )
+          prev.map((item) => (item.id === uploadId ? { ...item, status: 'error', errorMessage: 'Network error' } : item))
         );
       };
 
@@ -389,29 +332,31 @@ export default function App() {
     });
   };
 
-  // Download single file
+  const openLink = (href: string, downloadName?: string) => {
+    const link = document.createElement('a');
+    link.href = href;
+    if (downloadName) link.download = downloadName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // Download a single file
   const handleDownloadFile = (file: SharedFile) => {
     requirePinProtection((pin) => {
-      const link = document.createElement('a');
-      link.href = `/api/files/${file.id}/download${pin ? `?pin=${encodeURIComponent(pin)}` : ''}`;
-      link.download = file.originalName;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      const params = new URLSearchParams({ device: currentDevice.id });
+      if (pin) params.set('pin', pin);
+      openLink(`/api/files/${file.id}/download?${params.toString()}`, file.originalName);
       playSuccessChime();
     });
   };
 
-  // Bulk ZIP download: a plain link, so it also works in the Android app
+  // Several files as one ZIP: a plain link, so it also works in the Android app
   const handleDownloadZip = (fileIds: string[]) => {
     requirePinProtection((pin) => {
-      const params = new URLSearchParams({ ids: fileIds.join(',') });
+      const params = new URLSearchParams({ ids: fileIds.join(','), device: currentDevice.id });
       if (pin) params.set('pin', pin);
-      const link = document.createElement('a');
-      link.href = `/api/zip?${params.toString()}`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      openLink(`/api/zip?${params.toString()}`);
       playSuccessChime();
     });
   };
@@ -424,6 +369,7 @@ export default function App() {
       })
         .then((res) => {
           if (res.status === 403) handlePinRejected();
+          if (res.status === 429) showToast('Too many wrong PIN attempts. Please wait a moment.');
         })
         .catch((err) => console.error('Delete file error:', err));
     });
@@ -433,71 +379,100 @@ export default function App() {
     requirePinProtection((pin) => deleteFiles([id], pin));
   };
 
-  // Delete multiple files
   const handleDeleteMultipleFiles = (ids: string[]) => {
     requirePinProtection((pin) => deleteFiles(ids, pin));
   };
 
-  // Add Clipboard item
   const handleAddClip = (text: string) => {
     fetch('/api/clipboard', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text,
-        uploaderName: currentDevice.name,
-        uploaderDeviceType: currentDevice.deviceType,
-      }),
-    }).then(() => playPopChime())
-    .catch((err) => console.error('Add clip error:', err));
+      body: JSON.stringify({ text, uploaderName: currentDevice.name, uploaderDeviceType: currentDevice.deviceType }),
+    })
+      .then((res) => {
+        if (res.status === 413) showToast('That text is too long to share.');
+        else playPopChime();
+      })
+      .catch((err) => console.error('Add clip error:', err));
   };
 
-  // Delete Clipboard item
   const handleDeleteClip = (id: string) => {
-    fetch(`/api/clipboard/${id}`, { method: 'DELETE' }).catch((err) =>
-      console.error('Delete clip error:', err)
-    );
+    fetch(`/api/clipboard/${id}`, { method: 'DELETE' }).catch((err) => console.error('Delete clip error:', err));
+  };
+
+  // Quit the desktop app (only offered on the computer running it)
+  const canQuit = Boolean(networkInfo?.desktopApp && networkInfo?.isHost);
+  const handleQuit = () => {
+    if (!window.confirm('Quit Airfly? Other devices will be disconnected.')) return;
+    fetch('/api/shutdown', { method: 'POST' })
+      .then(() => {
+        setHasQuit(true);
+        setTimeout(() => window.close(), 400);
+      })
+      .catch(() => showToast('Could not quit Airfly.'));
   };
 
   const totalSizeBytes = sharedFiles.reduce((acc, f) => acc + f.size, 0);
+  const activeUploads = uploadsProgress.filter((u) => u.status === 'uploading');
+  const liveSpeed = activeUploads.reduce((acc, u) => acc + u.speedBytesPerSec, 0);
+
+  if (hasQuit) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-950 p-6 text-center text-slate-300">
+        <Power className="h-10 w-10 text-slate-500" />
+        <h1 className="text-2xl font-bold text-white">Airfly has stopped</h1>
+        <p className="text-sm text-slate-400">You can close this window. Open Airfly again from the Desktop or Start Menu.</p>
+      </div>
+    );
+  }
+
+  const sections: { id: Section; label: string; icon: React.ReactNode; badge?: number }[] = [
+    { id: 'files', label: 'Files', icon: <Share2 className="h-4 w-4" />, badge: sharedFiles.length || undefined },
+    { id: 'devices', label: 'Devices', icon: <MonitorSmartphone className="h-4 w-4" />, badge: connectedDevices.length || undefined },
+    { id: 'tools', label: 'Clipboard & Camera', icon: <ClipboardList className="h-4 w-4" />, badge: clipboardItems.length || undefined },
+    { id: 'activity', label: 'Activity', icon: <Activity className="h-4 w-4" />, badge: transfers.length || undefined },
+    { id: 'storage', label: 'Storage', icon: <HardDrive className="h-4 w-4" /> },
+  ];
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-200 flex flex-col font-sans selection:bg-indigo-600 selection:text-white">
-      {/* Toast Notification Popup */}
+    <div className="relative flex min-h-screen flex-col bg-slate-950 font-sans text-slate-200 selection:bg-indigo-600 selection:text-white">
+      {/* Soft background glow */}
+      <div className="pointer-events-none fixed inset-0 -z-0 overflow-hidden">
+        <div className="absolute -top-40 left-1/2 h-[28rem] w-[60rem] -translate-x-1/2 rounded-full bg-indigo-600/15 blur-3xl" />
+        <div className="absolute bottom-0 right-0 h-80 w-80 rounded-full bg-fuchsia-600/10 blur-3xl" />
+      </div>
+
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-5 py-3.5 rounded-2xl shadow-2xl text-xs font-bold border border-indigo-500/40 animate-in slide-in-from-bottom-5 duration-200 flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-indigo-500 animate-ping"></span>
-          <span>{toastMessage}</span>
+        <div
+          role="status"
+          className="fixed bottom-5 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-2xl border border-white/10 bg-slate-900/95 px-4 py-3 text-sm font-semibold text-white shadow-2xl backdrop-blur sm:left-auto sm:right-6 sm:translate-x-0"
+        >
+          <span className="h-2 w-2 shrink-0 rounded-full bg-indigo-400" />
+          <span className="truncate">{toastMessage}</span>
         </div>
       )}
 
-      {/* Header */}
       <Header
         currentDevice={currentDevice}
-        onUpdateDeviceName={handleUpdateDeviceName}
-        connectedDevices={connectedDevices}
+        onOpenRename={() => setIsRenameOpen(true)}
+        connectedCount={connectedDevices.length}
         onOpenQrModal={() => setIsQrModalOpen(true)}
-        totalSharedFilesCount={sharedFiles.length}
-        totalSharedSizeFormatted={formatBytes(totalSizeBytes)}
         isConnected={isConnected}
-        connectionMode={connectionMode}
-        onToggleConnectionMode={(mode) => setConnectionMode(mode)}
-        onOpenNetworkScanner={handleScrollToScanner}
+        version={networkInfo?.version}
         soundEnabled={soundEnabledState}
         onToggleSound={toggleSound}
         pinProtected={pinProtected}
         onOpenPinSettings={handleOpenPinSettings}
         isMinimalMode={isMinimalMode}
         onToggleMinimalMode={() => setIsMinimalMode(!isMinimalMode)}
+        onQuit={canQuit ? handleQuit : undefined}
       />
 
-      {/* MINIMAL MODE OR FULL BENTO DASHBOARD */}
       {isMinimalMode ? (
         <MinimalMode
           onUploadFiles={handleUploadFiles}
           connectedDevices={connectedDevices}
           currentDeviceName={currentDevice.name}
-          connectionMode={connectionMode}
           pinProtected={pinProtected}
           onOpenPinSettings={handleOpenPinSettings}
           soundEnabled={soundEnabledState}
@@ -508,112 +483,50 @@ export default function App() {
           showToast={showToast}
         />
       ) : (
-        /* Bento Grid Layout Main Body */
-        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-          {/* Navigation Category Switcher Bar */}
-          <div className="flex items-center justify-between bg-slate-900/90 border border-slate-800 p-1.5 rounded-2xl backdrop-blur-md overflow-x-auto no-scrollbar gap-1.5 shadow-xl">
-            <button
-              onClick={() => setMainSection('files')}
-              className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                mainSection === 'files'
-                  ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <Share2 className="w-4 h-4" />
-              <span>Files & Upload</span>
-              {sharedFiles.length > 0 && (
-                <span className="px-2 py-0.5 text-[10px] bg-indigo-950 text-indigo-300 rounded-full font-mono font-semibold">
-                  {sharedFiles.length}
-                </span>
-              )}
-            </button>
+        <main className="relative z-10 mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+          <nav className="no-scrollbar flex gap-1 overflow-x-auto rounded-2xl border border-white/5 bg-slate-900/70 p-1.5 backdrop-blur">
+            {sections.map((sec) => (
+              <button
+                key={sec.id}
+                onClick={() => setMainSection(sec.id)}
+                className={`flex min-w-fit flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+                  mainSection === sec.id
+                    ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
+                    : 'text-slate-400 hover:bg-slate-800/60 hover:text-white'
+                }`}
+              >
+                {sec.icon}
+                <span>{sec.label}</span>
+                {sec.badge !== undefined && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                      mainSection === sec.id ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {sec.badge}
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
 
-            <button
-              onClick={() => setMainSection('devices')}
-              className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                mainSection === 'devices'
-                  ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <Wifi className="w-4 h-4" />
-              <span>Network & Devices</span>
-              <span className="px-2 py-0.5 text-[10px] bg-slate-800 text-emerald-400 rounded-full font-mono font-semibold">
-                {connectedDevices.length}
-              </span>
-            </button>
-
-            <button
-              onClick={() => setMainSection('tools')}
-              className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                mainSection === 'tools'
-                  ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <Camera className="w-4 h-4" />
-              <span>Camera & Clipboard</span>
-              {clipboardItems.length > 0 && (
-                <span className="px-2 py-0.5 text-[10px] bg-purple-950 text-purple-300 rounded-full font-mono font-semibold">
-                  {clipboardItems.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              onClick={() => setMainSection('storage')}
-              className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                mainSection === 'storage'
-                  ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <HardDrive className="w-4 h-4" />
-              <span>Storage Meter</span>
-            </button>
-
-            <button
-              onClick={() => setMainSection('history')}
-              className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                mainSection === 'history'
-                  ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <History className="w-4 h-4" />
-              <span>Transfer History</span>
-              {historyItems.length > 0 && (
-                <span className="px-2 py-0.5 text-[10px] bg-slate-800 text-indigo-300 rounded-full font-mono font-semibold">
-                  {historyItems.length}
-                </span>
-              )}
-            </button>
-          </div>
-
-          {/* SECTION 1: FILES & UPLOAD */}
           {mainSection === 'files' && (
-            <div className="space-y-6 animate-in fade-in duration-200">
-              {/* Upload Zone & Device Radar */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="space-y-6">
+              <TransferSummary
+                stats={transferStats}
+                liveSpeedBps={liveSpeed}
+                activeUploads={activeUploads.length}
+                sharedFilesCount={sharedFiles.length}
+                sharedBytes={totalSizeBytes}
+              />
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
                 <div className="lg:col-span-7">
-                  <UploadZone
-                    onUploadFiles={handleUploadFiles}
-                    uploadsProgress={uploadsProgress}
-                  />
+                  <UploadZone onUploadFiles={handleUploadFiles} uploadsProgress={uploadsProgress} />
                 </div>
-                <div className="lg:col-span-5 flex flex-col">
-                  <DeviceRadar
-                    devices={connectedDevices}
-                    currentDeviceId={currentDevice.id}
-                    onSelectDeviceForTransfer={(targetDev) => {
-                      showToast(`Selected ${targetDev.name} for direct transfer!`);
-                    }}
-                  />
+                <div className="flex flex-col lg:col-span-5">
+                  <DeviceRadar devices={connectedDevices} currentDeviceId={currentDevice.id} />
                 </div>
               </div>
-
-              {/* Shared Files Gallery */}
               <FileGallery
                 files={sharedFiles}
                 activeTab={activeTab}
@@ -628,82 +541,45 @@ export default function App() {
             </div>
           )}
 
-          {/* SECTION 2: NETWORK & DEVICES */}
           {mainSection === 'devices' && (
-            <div className="space-y-6 animate-in fade-in duration-200">
-              <div ref={scannerRef}>
-                <NetworkScanner
-                  onSelectDeviceForTransfer={(ip, hostname) => {
-                    showToast(`Targeted ${hostname} (${ip}) for direct LAN transfer`);
-                  }}
-                  showToast={showToast}
-                />
-              </div>
-
-              <BluetoothTransfer
-                connectionMode={connectionMode}
-                onToggleConnectionMode={(mode) => setConnectionMode(mode)}
-                onRecordHistoryLog={(item) => recordHistoryItem(item)}
-                showToast={showToast}
-              />
-
-              <DeviceRadar
-                devices={connectedDevices}
-                currentDeviceId={currentDevice.id}
-                onSelectDeviceForTransfer={(targetDev) => {
-                  showToast(`Selected ${targetDev.name} for direct transfer!`);
-                }}
-              />
+            <div className="space-y-6">
+              <ConnectCard networkInfo={networkInfo} onOpenQr={() => setIsQrModalOpen(true)} />
+              <DeviceRadar devices={connectedDevices} currentDeviceId={currentDevice.id} />
             </div>
           )}
 
-          {/* SECTION 3: CAMERA & CLIPBOARD */}
           {mainSection === 'tools' && (
-            <div className="space-y-6 animate-in fade-in duration-200">
+            <div className="space-y-6">
+              <LanClipboard items={clipboardItems} onAddClip={handleAddClip} onDeleteClip={handleDeleteClip} />
               <CameraShare
-                onSharePhotoFile={(file) => {
-                  handleUploadFiles([file]);
-                  showToast(`Shared camera photo over LAN!`);
-                }}
+                onSharePhotoFile={(file) => handleUploadFiles([file])}
                 onAddClipboardText={handleAddClip}
                 showToast={showToast}
               />
-
-              <LanClipboard
-                items={clipboardItems}
-                onAddClip={handleAddClip}
-                onDeleteClip={handleDeleteClip}
-              />
             </div>
           )}
 
-          {/* SECTION 4: STORAGE METER */}
+          {mainSection === 'activity' && (
+            <div className="space-y-6">
+              <TransferSummary
+                stats={transferStats}
+                liveSpeedBps={liveSpeed}
+                activeUploads={activeUploads.length}
+                sharedFilesCount={sharedFiles.length}
+                sharedBytes={totalSizeBytes}
+              />
+              <ShareHistory transfers={transfers} currentDeviceId={currentDevice.id} />
+            </div>
+          )}
+
           {mainSection === 'storage' && (
-            <div className="space-y-6 animate-in fade-in duration-200">
-              <StorageStats
-                totalFilesCount={sharedFiles.length}
-                totalSizeBytes={totalSizeBytes}
-                activeDevicesCount={connectedDevices.length}
-                sharedFiles={sharedFiles}
-                showToast={showToast}
-              />
-            </div>
-          )}
-
-          {/* SECTION 5: TRANSFER HISTORY */}
-          {mainSection === 'history' && (
-            <div className="space-y-6 animate-in fade-in duration-200">
-              <ShareHistory
-                historyItems={historyItems}
-                onClearHistory={() => setHistoryItems([])}
-                showToast={showToast}
-              />
+            <div className="space-y-6">
+              <StorageStats refreshKey={`${sharedFiles.length}-${totalSizeBytes}`} />
             </div>
           )}
         </main>
       )}
 
-      {/* PIN Verification & Configuration Modal */}
       <PinModal
         isOpen={isPinModalOpen}
         onClose={() => setIsPinModalOpen(false)}
@@ -714,14 +590,19 @@ export default function App() {
             body: JSON.stringify({ pin }),
           })
             .then((res) => res.json())
-            .then((data) => Boolean(data.ok))
+            .then((data: { ok: boolean; retryAfter?: number }) => {
+              if (!data.ok && data.retryAfter) {
+                showToast(`Too many wrong attempts. Try again in ${data.retryAfter} seconds.`);
+              }
+              return Boolean(data.ok);
+            })
         }
         isSettingPin={isSettingPinModal}
-        title={isSettingPinModal ? 'Set 4-Digit Security PIN' : 'Enter Airfly Security PIN'}
+        title={isSettingPinModal ? 'Set a 4-digit PIN' : 'Enter the Airfly PIN'}
         description={
           isSettingPinModal
-            ? 'Set a 4-digit PIN required before downloading or receiving files.'
-            : 'PIN verification active. Enter your PIN to proceed.'
+            ? 'Every device will need this PIN to download, preview or delete files.'
+            : 'This Airfly is protected. Enter the PIN to continue.'
         }
         onPinConfigured={(newPin) => {
           fetch('/api/pin', {
@@ -733,7 +614,7 @@ export default function App() {
               if (!res.ok) throw new Error('PIN not saved');
               setVerifiedPin(newPin);
               setPinProtected(true);
-              showToast('4-Digit Security PIN active on all devices!');
+              showToast('PIN protection is on for all devices');
               playSuccessChime();
             })
             .catch(() => {
@@ -743,7 +624,7 @@ export default function App() {
         }}
         onSuccess={(pin) => {
           setVerifiedPin(pin);
-          showToast('PIN Verified!');
+          showToast('PIN verified');
           playSuccessChime();
           if (pendingPinCallback) {
             pendingPinCallback(pin);
@@ -752,14 +633,17 @@ export default function App() {
         }}
       />
 
-      {/* Mobile QR Connection Modal */}
-      <QrModal
-        isOpen={isQrModalOpen}
-        onClose={() => setIsQrModalOpen(false)}
-        networkInfo={networkInfo}
+      <RenameDeviceModal
+        isOpen={isRenameOpen}
+        currentName={currentDevice.name}
+        deviceType={currentDevice.deviceType}
+        os={currentDevice.os}
+        onClose={() => setIsRenameOpen(false)}
+        onSave={handleUpdateDeviceName}
       />
 
-      {/* Photo Lightbox Preview */}
+      <QrModal isOpen={isQrModalOpen} onClose={() => setIsQrModalOpen(false)} networkInfo={networkInfo} />
+
       <PhotoLightbox
         files={sharedFiles}
         activeFileId={activePhotoId}
@@ -768,9 +652,8 @@ export default function App() {
         previewQuery={pinQuery}
       />
 
-      {/* Footer */}
-      <footer className="border-t border-slate-900 py-8 text-center text-xs text-slate-500 font-mono uppercase tracking-widest">
-        <p>Airfly • Ultra-Fast Offline P2P File, Photo & Clipboard Share</p>
+      <footer className="relative z-10 border-t border-white/5 py-6 text-center text-xs text-slate-500">
+        Airfly{networkInfo?.version ? ` v${networkInfo.version}` : ''} · Fast offline sharing on your Wi-Fi
       </footer>
     </div>
   );
