@@ -538,7 +538,13 @@ public class MainActivity extends Activity {
 
     private void startDownload(String url, String contentDisposition, String mimeType) {
         try {
-            String name = URLUtil.guessFileName(url, contentDisposition, mimeType);
+            String name = fileNameFrom(contentDisposition);
+            if (name == null) name = URLUtil.guessFileName(url, contentDisposition, mimeType);
+            if (Build.VERSION.SDK_INT < 29) {
+                java.io.File dir = new java.io.File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Airfly");
+                if (!dir.exists()) dir.mkdirs();
+            }
             DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
             if (mimeType != null) request.setMimeType(mimeType);
             request.setTitle(name);
@@ -551,6 +557,37 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "Download failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    /**
+     * Reads the file name from a Content-Disposition header. Prefers the UTF-8
+     * form (filename*=UTF-8''...), so names with Bangla or other non-English
+     * letters are kept, and removes characters Android does not allow.
+     */
+    static String fileNameFrom(String contentDisposition) {
+        if (contentDisposition == null) return null;
+        String name = null;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("filename\\*\\s*=\\s*(?:UTF-8|utf-8)''([^;]+)").matcher(contentDisposition);
+        if (m.find()) {
+            try {
+                name = java.net.URLDecoder.decode(m.group(1).trim().replace("+", "%2B"), "UTF-8");
+            } catch (Exception ignored) {
+            }
+        }
+        if (name == null) {
+            m = java.util.regex.Pattern.compile("filename\\s*=\\s*\"([^\"]*)\"").matcher(contentDisposition);
+            if (m.find()) name = m.group(1);
+        }
+        if (name == null) return null;
+        name = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+        if (name.length() == 0 || name.equals(".") || name.equals("..")) return null;
+        if (name.length() > 120) {
+            int dot = name.lastIndexOf('.');
+            String ext = dot > 0 && name.length() - dot <= 10 ? name.substring(dot) : "";
+            name = name.substring(0, 120 - ext.length()) + ext;
+        }
+        return name;
     }
 
     // ---------------------------------------------------------------- Lifecycle

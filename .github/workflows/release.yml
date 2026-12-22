@@ -1,6 +1,6 @@
 name: Build desktop apps
 
-# Builds the single-file Airfly app for Windows, macOS and Linux.
+# Builds Airfly for Windows (app + installer), macOS, Linux and Android.
 # - Pushing a version tag (e.g. v1.0.0) creates a GitHub release for it, with
 #   .github/RELEASE_NOTES.md as its description and the apps attached.
 # - When a release is published by hand, the apps are attached to that release.
@@ -17,11 +17,15 @@ permissions:
   contents: write
 
 jobs:
-  # Windows only lets the app icon and file details be set when building on Windows
+  # The Windows app (Electron): built on Windows so it also gets a normal installer
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -31,12 +35,14 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build Windows app
-        run: bun run build:desktop windows
+        run: node scripts/build-windows-app.mjs
 
       - uses: actions/upload-artifact@v4
         with:
-          name: airfly-windows-exe
-          path: release/Airfly-windows-x64.exe
+          name: airfly-windows-app
+          path: |
+            release/Airfly-windows-x64.zip
+            release/Airfly-Setup-windows-x64.exe
 
   build:
     needs: windows
@@ -54,13 +60,13 @@ jobs:
       - name: Type check
         run: bun run lint
 
-      - name: Build desktop apps
-        run: bun run build:desktop
+      - name: Build macOS and Linux apps
+        run: bun run build:desktop macos linux
 
-      - name: Use the Windows build (with icon and file details)
+      - name: Get the Windows app
         uses: actions/download-artifact@v4
         with:
-          name: airfly-windows-exe
+          name: airfly-windows-app
           path: release
 
       - name: Install Android build tools
@@ -88,13 +94,11 @@ jobs:
       - name: Package
         run: |
           cd release
-          cp ../scripts/windows/Install-Airfly.bat ../scripts/windows/airfly.ico .
-          zip -9 Airfly-windows-x64.zip Airfly-windows-x64.exe Install-Airfly.bat airfly.ico
           for f in Airfly-macos-arm64 Airfly-macos-x64 Airfly-linux-x64 Airfly-linux-arm64; do
             chmod +x "$f"
             tar -czf "$f.tar.gz" "$f"
           done
-          sha256sum *.zip *.tar.gz *.apk > SHA256SUMS.txt
+          sha256sum *.zip *.exe *.tar.gz *.apk > SHA256SUMS.txt
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -102,6 +106,7 @@ jobs:
           name: airfly-desktop-apps
           path: |
             release/*.zip
+            release/*.exe
             release/*.tar.gz
             release/*.apk
             release/SHA256SUMS.txt
@@ -112,7 +117,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload "${{ github.event.release.tag_name }}" \
-            release/*.zip release/*.tar.gz release/*.apk release/SHA256SUMS.txt --clobber
+            release/*.zip release/*.exe release/*.tar.gz release/*.apk release/SHA256SUMS.txt --clobber
 
       - name: Create release from tag
         if: github.event_name == 'push'
@@ -124,7 +129,7 @@ jobs:
             echo "Release $GITHUB_REF_NAME already exists."
           else
             gh release create "$GITHUB_REF_NAME" \
-              release/*.zip release/*.tar.gz release/*.apk release/SHA256SUMS.txt \
+              release/*.zip release/*.exe release/*.tar.gz release/*.apk release/SHA256SUMS.txt \
               --title "Airfly $GITHUB_REF_NAME" \
               --notes-file .github/RELEASE_NOTES.md \
               --verify-tag --latest
