@@ -32,6 +32,7 @@ Airfly comes as a single-file app. Run it on **one** computer; every other devic
    | Mac with Intel chip | `Airfly-macos-x64.tar.gz` |
    | Linux (64-bit) | `Airfly-linux-x64.tar.gz` |
    | Linux on ARM (e.g. Raspberry Pi 4/5) | `Airfly-linux-arm64.tar.gz` |
+   | Android phone or tablet | `Airfly-android.apk` (see below) |
 
 2. Extract it and run the app:
    - **Windows:** double-click **`Install-Airfly.bat`** to install Airfly with Desktop and Start Menu shortcuts (no admin rights needed), or just double-click `Airfly-windows-x64.exe` to run it without installing. If SmartScreen appears, click **More info → Run anyway**. Allow access on **private networks** when Windows Firewall asks.
@@ -43,13 +44,17 @@ Airfly comes as a single-file app. Run it on **one** computer; every other devic
 
 Shared files are saved in the **Airfly Shared** folder in your home folder.
 
-### Install on your phone (home-screen app)
+### Android app
 
-Open the Airfly address in the phone's browser, then:
-- **Android (Chrome):** menu **⋮ → Add to Home screen / Install app**
-- **iPhone/iPad (Safari):** **Share → Add to Home Screen**
+1. Download `Airfly-android.apk` on the phone and open it. If Android asks, allow your browser or file manager to **install unknown apps**.
+2. Make sure Airfly is running on a computer on the same Wi-Fi.
+3. Open the Airfly app and tap **Find Airfly on this Wi-Fi**, or type the address the computer shows (e.g. `192.168.1.5:3000`).
 
-Airfly then opens from its own icon like a normal app.
+The app remembers the computer, lets you pick files or take photos to share, and saves downloads to **Downloads/Airfly**. Press Back on the main screen to connect to another computer.
+
+### iPhone / iPad (home-screen app)
+
+Open the Airfly address in Safari, then **Share → Add to Home Screen**. Airfly then opens from its own icon like a normal app. (Android phones can do the same from Chrome: **⋮ → Add to Home screen**.)
 
 ## Getting started (development)
 
@@ -82,7 +87,16 @@ bun run build:desktop            # all platforms
 bun run build:desktop windows    # only Windows
 ```
 
-The executables are written to `release/`. Publishing a GitHub release also builds them automatically and attaches them to the release (see `.github/workflows/release.yml`).
+The executables are written to `release/`.
+
+### Build the Android app
+
+```bash
+sudo apt-get install default-jdk android-sdk-platform-23 aapt apksigner zipalign dalvik-exchange
+./scripts/build-android.sh
+```
+
+This writes `release/Airfly-android.apk` (no Gradle or Android Studio needed). The first build creates a signing key in `~/.airfly/`; keep it, because phones only accept updates signed with the same key. To sign with your own key set `AIRFLY_KEYSTORE`, `AIRFLY_KEYSTORE_PASS` and `AIRFLY_KEY_ALIAS`. For GitHub releases, save the keystore (base64) and its password and alias as the repository secrets `AIRFLY_KEYSTORE_BASE64`, `AIRFLY_KEYSTORE_PASS` and `AIRFLY_KEY_ALIAS`. Publishing a GitHub release also builds them automatically and attaches them to the release (see `.github/workflows/release.yml`).
 
 ### Configuration
 
@@ -101,6 +115,8 @@ Copy `.env.example` to `.env` if you want to change the defaults:
 server.ts               Express + WebSocket server (uploads, downloads, clipboard, PIN)
 app.ts                  Entry point of the single-file desktop app
 scripts/build-desktop.ts  Builds the desktop apps for every platform
+scripts/build-android.sh  Builds the Android app
+android/                Android app (connects to Airfly on a computer)
 public/                 App icon, PWA manifest and service worker
 src/App.tsx             Main app state and layout
 src/components/         UI components (upload zone, gallery, clipboard, camera, ...)

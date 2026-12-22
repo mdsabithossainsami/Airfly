@@ -616,11 +616,12 @@ async function startServer() {
   });
 
   // 7. Bulk Zip Download
-  app.post('/api/zip', async (req, res) => {
+  // POST /api/zip with {"fileIds": [...]}, or GET /api/zip?ids=a,b,c (a plain
+  // link, so download managers such as the Android app's can fetch it)
+  const sendZip = (req: express.Request, res: express.Response, fileIds: unknown) => {
     if (!hasPinAccess(req)) {
       return res.status(403).json({ error: 'PIN required' });
     }
-    const { fileIds } = (req.body ?? {}) as { fileIds?: unknown };
     if (!Array.isArray(fileIds) || fileIds.length === 0) {
       return res.status(400).json({ error: 'No file IDs provided' });
     }
@@ -663,6 +664,15 @@ async function startServer() {
         res.destroy(err);
       })
       .pipe(res);
+  };
+
+  app.post('/api/zip', (req, res) => {
+    sendZip(req, res, (req.body ?? {}).fileIds);
+  });
+
+  app.get('/api/zip', (req, res) => {
+    const ids = typeof req.query.ids === 'string' ? req.query.ids.split(',').filter(Boolean) : [];
+    sendZip(req, res, ids);
   });
 
   // 8. LAN Quick Clipboard Endpoints
