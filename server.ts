@@ -12,9 +12,19 @@ import JSZip from 'jszip';
 // When Airfly runs as the single-file desktop app (see app.ts), the built web
 // app is embedded in the executable and handed over through this global.
 const EMBEDDED_ASSETS = (globalThis as { __AIRFLY_ASSETS__?: Record<string, string> }).__AIRFLY_ASSETS__;
-const IS_DESKTOP_APP = Boolean(EMBEDDED_ASSETS);
 
-const APP_VERSION: string = process.env.npm_package_version || '1.1.0';
+// When Airfly runs inside the Windows desktop app (electron/main.cjs), the app
+// window is created by Electron and these hooks connect the two.
+interface DesktopHost {
+  distDir: string;
+  onReady: (port: number) => void;
+  onQuit: () => void;
+  onError: (err: Error) => void;
+}
+const DESKTOP_HOST = (globalThis as { __AIRFLY_HOST__?: DesktopHost }).__AIRFLY_HOST__;
+const IS_DESKTOP_APP = Boolean(EMBEDDED_ASSETS || DESKTOP_HOST);
+
+const APP_VERSION: string = process.env.AIRFLY_VERSION || process.env.npm_package_version || '1.2.0';
 const PREFERRED_PORT = Number(process.env.PORT) || 3000;
 let PORT = PREFERRED_PORT;
 const UPLOADS_DIR =
@@ -395,7 +405,7 @@ async function startServer() {
       return res.status(403).json({ error: 'Not allowed' });
     }
     res.json({ success: true });
-    setTimeout(() => process.exit(0), 300);
+    setTimeout(() => (DESKTOP_HOST ? DESKTOP_HOST.onQuit() : process.exit(0)), 300);
   });
 
   // 1e. Access PIN management
@@ -979,7 +989,7 @@ async function startServer() {
       if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found' });
       sendAsset(res, '/index.html');
     });
-  } else if (process.env.NODE_ENV !== 'production') {
+  } else if (process.env.NODE_ENV !== 'production' && !DESKTOP_HOST) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -987,7 +997,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
+    const distPath = DESKTOP_HOST ? DESKTOP_HOST.distDir : path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     app.get('*', (req, res) => {
       if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found' });
@@ -1003,10 +1013,15 @@ async function startServer() {
       return;
     }
     console.error(err);
-    process.exit(1);
+    if (DESKTOP_HOST) DESKTOP_HOST.onError(err);
+    else process.exit(1);
   });
 
   server.on('listening', () => {
+    if (DESKTOP_HOST) {
+      DESKTOP_HOST.onReady(PORT);
+      return;
+    }
     if (!IS_DESKTOP_APP) {
       console.log(`Airfly server running on http://0.0.0.0:${PORT}`);
       return;
@@ -1027,7 +1042,7 @@ async function startServer() {
   });
 
   // Only one Airfly per computer: if one is already running, just show it
-  if (IS_DESKTOP_APP) {
+  if (EMBEDDED_ASSETS) {
     const runningPort = await findRunningAirfly();
     if (runningPort) {
       openAppWindow(`http://localhost:${runningPort}`, false);

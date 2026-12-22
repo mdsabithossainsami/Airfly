@@ -58,14 +58,14 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className="sticky top-0 z-30 border-b border-white/5 bg-slate-950/75 backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 items-center gap-2.5 overflow-hidden sm:gap-3">
           <img src="/icon.svg" alt="" className="h-9 w-9 shrink-0 rounded-xl shadow-lg shadow-indigo-600/30" />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="text-lg font-bold tracking-tight text-white">Airfly</h1>
+              <h1 className="truncate text-lg font-bold tracking-tight text-white">Airfly</h1>
               {version && <span className="hidden rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-400 sm:inline">v{version}</span>}
             </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+            <div className="flex items-center gap-1.5 whitespace-nowrap text-[11px] text-slate-400">
               <span className={`h-1.5 w-1.5 rounded-full ${isConnected ? 'bg-emerald-400' : 'animate-pulse bg-amber-400'}`} />
               {isConnected ? (
                 <span className="flex items-center gap-1">
@@ -78,7 +78,7 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button
             onClick={onOpenRename}
             title="Rename this device"

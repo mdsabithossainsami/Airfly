@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Copy, Check, Send, Link, Code, FileText, Trash2, Sparkles, Clipboard, QrCode, Key, Phone, ArrowDown } from 'lucide-react';
 import QRCode from 'qrcode';
 import { ClipboardItem } from '../types';
-import { formatTimeAgo } from '../utils/device';
+import { formatTimeAgo, copyText, canReadClipboard } from '../utils/device';
 
 interface LanClipboardProps {
   items: ClipboardItem[];
@@ -29,7 +29,7 @@ export const LanClipboard: React.FC<LanClipboardProps> = ({
   };
 
   const handleCopy = (id: string, text: string) => {
-    navigator.clipboard.writeText(text);
+    void copyText(text);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
   };
@@ -77,7 +77,8 @@ export const LanClipboard: React.FC<LanClipboardProps> = ({
           </div>
         </div>
 
-        {/* System Clipboard Quick Paste Button */}
+        {/* System Clipboard Quick Paste Button (needs https or this computer) */}
+        {canReadClipboard() && (
         <button
           onClick={handlePasteSystemClipboard}
           className="px-3.5 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600 text-purple-300 hover:text-white border border-purple-500/30 text-xs font-bold flex items-center gap-2 transition-all cursor-pointer self-start sm:self-auto"
@@ -86,6 +87,7 @@ export const LanClipboard: React.FC<LanClipboardProps> = ({
           <Clipboard className="w-4 h-4" />
           <span>Paste System Clipboard</span>
         </button>
+        )}
       </div>
 
       {/* Input Box */}

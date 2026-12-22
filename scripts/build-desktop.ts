@@ -1,7 +1,9 @@
 // Builds the single-file Airfly desktop app for Windows, macOS and Linux.
 //
 //   bun run build:desktop              -> all platforms
-//   bun run build:desktop windows      -> only targets whose name contains "windows"
+//   bun run build:desktop macos linux  -> only targets whose name contains one of the words
+//
+// The Windows app is built with scripts/build-windows-app.mjs (npm run build:windows).
 //
 // Output goes to release/. Requires Bun (https://bun.sh).
 import { $ } from 'bun';
@@ -20,10 +22,10 @@ const targets = [
 ];
 
 const version: string = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
-const filter = process.argv[2];
-const selected = filter ? targets.filter((t) => t.name.includes(filter)) : targets;
+const filters = process.argv.slice(2);
+const selected = filters.length ? targets.filter((t) => filters.some((f) => t.name.includes(f))) : targets;
 if (selected.length === 0) {
-  console.error(`No target matches "${filter}". Targets: ${targets.map((t) => t.name).join(', ')}`);
+  console.error(`No target matches "${filters.join(' ')}". Targets: ${targets.map((t) => t.name).join(', ')}`);
   process.exit(1);
 }
 
@@ -78,6 +80,6 @@ for (const t of selected) {
       '--windows-copyright=Airfly'
     );
   }
-  await $`bun build app.ts --compile --minify --target=${t.bunTarget} --external vite ${extra} --outfile ${outfile}`;
+  await $`bun build app.ts --compile --minify --target=${t.bunTarget} --external vite --define ${`process.env.AIRFLY_VERSION=${JSON.stringify(version)}`} ${extra} --outfile ${outfile}`;
 }
 console.log('Done. Executables are in release/.');
