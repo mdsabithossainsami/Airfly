@@ -145,7 +145,7 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
             Drag & Drop Files or <span className="text-amber-400 font-extrabold">Folders</span>
           </h3>
           <p className="text-xs text-slate-300 max-w-md mx-auto leading-relaxed">
-            Drop entire directories or select files for auto-archived zero-cost P2P LAN sharing.
+            Drop files or whole folders here. Everyone on this Wi-Fi gets them instantly.
           </p>
         </div>
 
@@ -202,7 +202,7 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
             {activeUploads.length > 0 && (
               <span className="text-xs font-semibold text-indigo-400 animate-pulse flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
-                Transferring P2P...
+                Sending…
               </span>
             )}
           </div>

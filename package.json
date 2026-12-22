@@ -1,7 +1,7 @@
 {
   "name": "airfly",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Fast offline file, photo, camera & clipboard sharing over your local network.",
   "type": "module",
   "scripts": {
