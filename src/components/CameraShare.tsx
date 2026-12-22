@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { canUseLiveCamera } from '../utils/device';
 import { Camera, CameraOff, RefreshCw, Send, Sparkles, Image, Video, SwitchCamera, Check, ShieldCheck, Download, Trash2, Eye } from 'lucide-react';
 
 interface CameraShareProps {
@@ -20,9 +21,16 @@ export const CameraShare: React.FC<CameraShareProps> = ({
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const nativeCameraRef = useRef<HTMLInputElement | null>(null);
 
   // Start Camera Stream
   const startCamera = async () => {
+    // Phones open Airfly over plain http, where browsers do not allow a live
+    // camera preview: use the phone's own camera app instead.
+    if (!canUseLiveCamera()) {
+      nativeCameraRef.current?.click();
+      return;
+    }
     try {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
@@ -136,6 +144,21 @@ export const CameraShare: React.FC<CameraShareProps> = ({
 
   return (
     <div className="bg-slate-900/60 border border-slate-800 rounded-3xl p-6 shadow-xl backdrop-blur-md space-y-5">
+      <input
+        ref={nativeCameraRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            onSharePhotoFile(file);
+            showToast('Photo shared with every device on this Wi-Fi');
+          }
+          e.target.value = '';
+        }}
+      />
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
         <div className="flex items-center gap-3">

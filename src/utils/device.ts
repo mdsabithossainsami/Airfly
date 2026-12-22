@@ -97,3 +97,45 @@ export function formatDuration(ms: number): string {
   const m = Math.floor(s / 60);
   return `${m}m ${Math.round(s % 60)}s`;
 }
+
+/**
+ * Copies text to the clipboard. Phones open Airfly over plain http on the
+ * local network, where navigator.clipboard does not exist, so this falls back
+ * to a hidden text field.
+ */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (window.isSecureContext && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to the fallback below
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '0';
+    area.style.left = '0';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.focus();
+    area.select();
+    area.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** True when the browser can read the clipboard (only on https or this computer). */
+export const canReadClipboard = (): boolean =>
+  typeof window !== 'undefined' && window.isSecureContext && Boolean(navigator.clipboard?.readText);
+
+/** True when a live camera preview is possible (only on https or this computer). */
+export const canUseLiveCamera = (): boolean =>
+  typeof window !== 'undefined' && window.isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia);

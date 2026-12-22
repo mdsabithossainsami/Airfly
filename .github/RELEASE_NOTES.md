@@ -14,22 +14,30 @@ Airfly is installed for your user with Desktop and Start Menu shortcuts and star
 
 | Computer | File |
 |----------|------|
-| Windows (64-bit) | `Airfly-windows-x64.zip` (includes `Install-Airfly.bat`) |
+| Windows 10/11 (64-bit) | `Airfly-Setup-windows-x64.exe` (installer) or `Airfly-windows-x64.zip` |
 | Mac with Apple Silicon (M1/M2/M3/M4) | `Airfly-macos-arm64.tar.gz` |
 | Mac with Intel chip | `Airfly-macos-x64.tar.gz` |
 | Linux (64-bit) | `Airfly-linux-x64.tar.gz` |
 | Linux on ARM (e.g. Raspberry Pi 4/5) | `Airfly-linux-arm64.tar.gz` |
 | Android phone or tablet | `Airfly-android.apk` |
 
-**Windows (zip):** extract and double-click `Install-Airfly.bat`. A zip downloaded with a browser shows SmartScreen once: click **More info → Run anyway**.
+**Windows (manual):** run `Airfly-Setup-windows-x64.exe`, or extract the zip and double-click `Install-Airfly.bat`. Files downloaded with a browser show SmartScreen once: click **More info → Run anyway**.
 
 **macOS:** extract, run `xattr -d com.apple.quarantine Airfly-macos-*` once in Terminal, then open the file.
 
 **Linux:** extract, then `./Airfly-linux-x64`.
 
-Airfly opens in its own window and shows the address for other devices (for example `http://192.168.1.5:3000`) in the **Devices** tab. Open it on phones and other computers on the same Wi-Fi.
+Airfly opens in its own app window (no browser, no terminal) and shows the address for other devices (for example `http://192.168.1.5:3000`) in the **Devices** tab. Open it on phones and other computers on the same Wi-Fi.
 
 **Android:** install `Airfly-android.apk` (allow "Install unknown apps" when asked), open it and tap **Find Airfly on this Wi-Fi**. On iPhone, open the address in Safari and use **Share → Add to Home Screen**.
+
+## What's new in 1.2.0
+- Windows: Airfly is now a real desktop app with its own window, icon, taskbar entry and installer. No terminal, no browser and no `localhost` page
+- Opening Airfly again brings its window to the front instead of starting a second copy
+- Downloads on the computer go straight to the Downloads folder
+- Copy buttons and the camera now work on phones (they did nothing before on the Wi-Fi address)
+- Android app: downloaded files keep their real names (also Bangla and other non-English names)
+- Fixed the header overlapping on narrow windows and the light scrollbar on Windows
 
 ## What's new in 1.1.0
 - New look: cleaner layout, stat cards and a simpler navigation
@@ -37,7 +45,7 @@ Airfly opens in its own window and shows the address for other devices (for exam
 - Transfer summary: sent, downloaded, total, average, live and peak speed
 - Activity log with size, speed and duration of every upload and download
 - Real disk space in the Storage tab
-- Desktop app opens in its own window (no browser tab, no console window) with a Quit button
+- Quit button for the desktop app
 - One-line PowerShell installer for Windows without the SmartScreen warning
 - Security: PIN lockout after wrong tries, protection against other websites using Airfly (Origin and DNS-rebinding checks), uploaded HTML/SVG files are never opened inside Airfly, security headers and input limits
 - Removed the demo-only Network Scanner, Wi-Fi scanner and Bluetooth panels
