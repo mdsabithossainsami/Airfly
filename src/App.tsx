@@ -402,38 +402,20 @@ export default function App() {
     });
   };
 
-  // Bulk ZIP download
+  // Bulk ZIP download: a plain link, so it also works in the Android app
   const handleDownloadZip = (fileIds: string[]) => {
     requirePinProtection((pin) => {
-      fetch('/api/zip', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(pin ? { 'x-airfly-pin': pin } : {}) },
-        body: JSON.stringify({ fileIds }),
-      })
-        .then((res) => {
-          if (res.status === 403) {
-            handlePinRejected();
-            throw new Error('PIN required');
-          }
-          if (!res.ok) throw new Error(`ZIP request failed (${res.status})`);
-          return res.blob();
-        })
-        .then((blob) => {
-          const url = window.URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `Airfly_Files_${Date.now()}.zip`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          window.URL.revokeObjectURL(url);
-          playSuccessChime();
-        })
-        .catch((err) => console.error('ZIP download error:', err));
+      const params = new URLSearchParams({ ids: fileIds.join(',') });
+      if (pin) params.set('pin', pin);
+      const link = document.createElement('a');
+      link.href = `/api/zip?${params.toString()}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      playSuccessChime();
     });
   };
 
-  // Delete file
   const deleteFiles = (ids: string[], pin: string | null) => {
     ids.forEach((id) => {
       fetch(`/api/files/${id}`, {
