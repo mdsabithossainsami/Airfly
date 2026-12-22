@@ -16,7 +16,7 @@ Fast, offline file, photo, camera and clipboard sharing between devices on the s
 - **Storage:** real free disk space on the computer running Airfly and how much Airfly uses.
 - **QR connect:** scan a QR code with your phone to open Airfly on it, or copy one of the listed addresses.
 - **PIN protection:** set a 4-digit PIN that every device must enter before downloading, previewing or deleting files. The PIN is enforced by the server, and too many wrong tries lock it for a while.
-- **Own app window:** the desktop app opens in its own window (no browser tab, no console window) with a Quit button.
+- **Real Windows app:** Airfly for Windows is a normal desktop app with its own window, icon and Start Menu entry. No browser, no terminal and no `localhost` address to open. A Quit button closes it.
 - **Sound notifications and a compact mode.**
 
 ## Security
@@ -35,7 +35,7 @@ Fast, offline file, photo, camera and clipboard sharing between devices on the s
 
 ## Download & use (no setup needed)
 
-Airfly comes as a single-file app. Run it on **one** computer; every other device just opens it in a browser.
+Run Airfly on **one** computer; phones use the Android app or a browser, and other computers a browser.
 
 ### Windows: one-line install (recommended, no SmartScreen warning)
 
@@ -45,9 +45,9 @@ Open **PowerShell** (press Start, type `PowerShell`, press Enter) and paste:
 irm https://raw.githubusercontent.com/mdsabithossainsami/Airfly/main/scripts/windows/install.ps1 | iex
 ```
 
-This downloads the latest Airfly, installs it for your user (no admin rights), adds Desktop and Start Menu shortcuts and an entry in **Settings → Apps** for uninstalling, and starts it. Run the same line again to update.
+This downloads the latest Airfly, installs it for your user in `%LOCALAPPDATA%\Programs\Airfly` (no admin rights), adds Desktop and Start Menu shortcuts and an entry in **Settings → Apps** for uninstalling, and starts it. Run the same line again to update.
 
-Why no warning? Windows SmartScreen shows "Windows protected your PC" for any app downloaded with a browser that is not signed with a paid code-signing certificate. Files that PowerShell downloads are not marked as "from the internet", so the warning does not appear. (If you download the zip with a browser instead, click **More info → Run anyway** once.)
+Why no warning? Windows SmartScreen shows "Windows protected your PC" for any app downloaded with a browser that is not signed with a paid code-signing certificate. Files that PowerShell downloads are not marked as "from the internet", so the warning does not appear. (If you download the zip or `Airfly-Setup-windows-x64.exe` with a browser instead, click **More info → Run anyway** once.)
 
 ### Other computers and manual download
 
@@ -55,7 +55,7 @@ Why no warning? Windows SmartScreen shows "Windows protected your PC" for any ap
 
    | Computer | File |
    |----------|------|
-   | Windows (64-bit) | `Airfly-windows-x64.zip` (or the one-line install below) |
+   | Windows 10/11 (64-bit) | `Airfly-Setup-windows-x64.exe` (installer) or `Airfly-windows-x64.zip` |
    | Mac with Apple Silicon (M1/M2/M3/M4) | `Airfly-macos-arm64.tar.gz` |
    | Mac with Intel chip | `Airfly-macos-x64.tar.gz` |
    | Linux (64-bit) | `Airfly-linux-x64.tar.gz` |
@@ -63,10 +63,10 @@ Why no warning? Windows SmartScreen shows "Windows protected your PC" for any ap
    | Android phone or tablet | `Airfly-android.apk` (see below) |
 
 2. Extract it and run the app:
-   - **Windows:** extract the zip, then double-click **`Install-Airfly.bat`** to install Airfly with Desktop and Start Menu shortcuts (no admin rights needed), or just double-click `Airfly-windows-x64.exe` to run it without installing. If SmartScreen appears, click **More info → Run anyway**. Allow access on **private networks** when Windows Firewall asks.
+   - **Windows:** run `Airfly-Setup-windows-x64.exe`, or extract the zip and double-click **`Install-Airfly.bat`** (no admin rights needed; `app\Airfly.exe` also runs without installing). If SmartScreen appears, click **More info → Run anyway**. Allow access on **private networks** when Windows Firewall asks.
    - **macOS:** in Terminal run `xattr -d com.apple.quarantine Airfly-macos-*` once, then double-click the file (or run `./Airfly-macos-arm64`).
    - **Linux:** `chmod +x Airfly-linux-x64 && ./Airfly-linux-x64`
-3. Airfly opens in its own app window (using Microsoft Edge, Google Chrome or Brave, whichever is installed; otherwise your default browser). The **Devices** tab shows the address for other devices, e.g. `http://192.168.1.5:3000`.
+3. Airfly opens in its own window. (On macOS and Linux it uses an Edge, Chrome or Brave app window if one is installed, otherwise the default browser.) The **Devices** tab shows the address for other devices, e.g. `http://192.168.1.5:3000`.
 4. On phones, tablets and other computers on the **same Wi-Fi**, open that address (or scan the QR code in the app).
 5. To stop Airfly, close its window or click the **Quit** (power) button. Opening Airfly again while it runs just brings up its window.
 
@@ -107,15 +107,15 @@ NODE_ENV=production npm start
 
 ### Build the desktop apps
 
-Requires [Bun](https://bun.sh).
+Requires [Bun](https://bun.sh) and Node.js 20+.
 
 ```bash
 bun install
-bun run build:desktop            # all platforms
-bun run build:desktop windows    # only Windows
+npm run build:windows            # Windows app (Electron): release/Airfly-windows-x64.zip
+bun run build:desktop macos linux  # single-file apps for macOS and Linux
 ```
 
-The executables are written to `release/`.
+The Windows installer `Airfly-Setup-windows-x64.exe` is only built when `npm run build:windows` runs on Windows (GitHub Actions does this). Everything is written to `release/`.
 
 ### Build the Android app
 
@@ -143,7 +143,9 @@ Copy `.env.example` to `.env` if you want to change the defaults:
 ```
 server.ts               Express + WebSocket server (uploads, downloads, clipboard, PIN)
 app.ts                  Entry point of the single-file desktop app
-scripts/build-desktop.ts  Builds the desktop apps for every platform
+scripts/build-windows-app.mjs  Builds the Windows app and installer
+scripts/build-desktop.ts  Builds the single-file apps for macOS and Linux
+electron/main.cjs       The Windows app: runs the server and shows Airfly in its window
 scripts/build-android.sh  Builds the Android app
 scripts/windows/        Windows installers (install.ps1, Install-Airfly.bat) and the app icon
 android/                Android app (connects to Airfly on a computer)

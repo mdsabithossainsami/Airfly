@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { copyText } from '../utils/device';
 import { QrCode, Copy, Check, Smartphone, Wifi } from 'lucide-react';
 import { NetworkInfo } from '../types';
 
@@ -14,7 +15,7 @@ export const ConnectCard: React.FC<ConnectCardProps> = ({ networkInfo, onOpenQr 
   const urls = (networkInfo?.ips ?? []).filter((ip) => ip !== '127.0.0.1').map((ip) => `http://${ip}:${port}`);
 
   const copy = (url: string) => {
-    navigator.clipboard?.writeText(url).catch(() => {});
+    void copyText(url);
     setCopied(url);
     setTimeout(() => setCopied(null), 1500);
   };

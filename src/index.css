@@ -1,1 +1,15 @@
 @import "tailwindcss";
+
+/* Dark scrollbars and form controls everywhere (Windows shows light ones otherwise) */
+:root {
+  color-scheme: dark;
+}
+
+/* Scrollable rows without a visible scrollbar (e.g. the section tabs) */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

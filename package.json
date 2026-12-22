@@ -1,7 +1,7 @@
 {
   "name": "airfly",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Fast offline file, photo, camera & clipboard sharing over your local network.",
   "type": "module",
   "scripts": {
@@ -10,7 +10,8 @@
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "build:desktop": "bun scripts/build-desktop.ts"
+    "build:desktop": "bun scripts/build-desktop.ts",
+    "build:windows": "node scripts/build-windows-app.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.14",
@@ -34,7 +35,10 @@
     "@types/qrcode": "^1.5.6",
     "@types/ws": "^8.18.1",
     "autoprefixer": "^10.4.21",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
     "esbuild": "^0.25.0",
+    "resedit": "^3.1.1",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { copyText } from '../utils/device';
 import QRCode from 'qrcode';
 import { X, Copy, Check, Wifi, Smartphone, Laptop } from 'lucide-react';
 import { NetworkInfo } from '../types';
@@ -50,7 +51,7 @@ export const QrModal: React.FC<QrModalProps> = ({ isOpen, onClose, networkInfo }
   if (!isOpen) return null;
 
   const handleCopy = (text: string) => {
-    navigator.clipboard.writeText(text);
+    void copyText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
