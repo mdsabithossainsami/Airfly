@@ -35,6 +35,28 @@ jobs:
       - name: Build desktop apps
         run: bun run build:desktop
 
+      - name: Install Android build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y android-sdk-platform-23 aapt apksigner zipalign dalvik-exchange
+
+      - name: Build Android app
+        env:
+          # Optional: base64 of your keystore, its password and key alias, saved as
+          # repository secrets. Without them every build gets a new key, and phones
+          # must uninstall the old app before installing a new version.
+          AIRFLY_KEYSTORE_BASE64: ${{ secrets.AIRFLY_KEYSTORE_BASE64 }}
+          AIRFLY_KEYSTORE_PASS: ${{ secrets.AIRFLY_KEYSTORE_PASS }}
+          AIRFLY_KEY_ALIAS: ${{ secrets.AIRFLY_KEY_ALIAS }}
+        run: |
+          if [ -n "$AIRFLY_KEYSTORE_BASE64" ]; then
+            echo "$AIRFLY_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/airfly.keystore"
+            export AIRFLY_KEYSTORE="$RUNNER_TEMP/airfly.keystore"
+          else
+            unset AIRFLY_KEYSTORE_PASS AIRFLY_KEY_ALIAS
+          fi
+          ANDROID_SDK=/usr/lib/android-sdk ./scripts/build-android.sh
+
       - name: Package
         run: |
           cd release
@@ -44,7 +66,7 @@ jobs:
             chmod +x "$f"
             tar -czf "$f.tar.gz" "$f"
           done
-          sha256sum *.zip *.tar.gz > SHA256SUMS.txt
+          sha256sum *.zip *.tar.gz *.apk > SHA256SUMS.txt
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -53,6 +75,7 @@ jobs:
           path: |
             release/*.zip
             release/*.tar.gz
+            release/*.apk
             release/SHA256SUMS.txt
 
       - name: Attach to release
@@ -61,7 +84,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload "${{ github.event.release.tag_name }}" \
-            release/*.zip release/*.tar.gz release/SHA256SUMS.txt --clobber
+            release/*.zip release/*.tar.gz release/*.apk release/SHA256SUMS.txt --clobber
 
       - name: Create release from tag
         if: github.event_name == 'push'
@@ -73,7 +96,7 @@ jobs:
             echo "Release $GITHUB_REF_NAME already exists."
           else
             gh release create "$GITHUB_REF_NAME" \
-              release/*.zip release/*.tar.gz release/SHA256SUMS.txt \
+              release/*.zip release/*.tar.gz release/*.apk release/SHA256SUMS.txt \
               --title "Airfly $GITHUB_REF_NAME" \
               --notes-file .github/RELEASE_NOTES.md \
               --verify-tag --latest
