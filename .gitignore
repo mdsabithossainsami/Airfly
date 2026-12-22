@@ -6,3 +6,7 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Files shared at runtime
+uploads/
+release/

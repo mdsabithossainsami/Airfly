@@ -8,6 +8,8 @@ interface PhotoLightboxProps {
   activeFileId: string | null;
   onClose: () => void;
   onDownload: (file: SharedFile) => void;
+  /** Extra query string (e.g. the access PIN) for preview URLs */
+  previewQuery?: string;
 }
 
 export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
@@ -15,6 +17,7 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
   activeFileId,
   onClose,
   onDownload,
+  previewQuery = '',
 }) => {
   const photoFiles = files.filter((f) => f.category === 'image');
   const currentIndex = photoFiles.findIndex((f) => f.id === activeFileId);
@@ -25,7 +28,7 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
 
   if (!activeFileId || !currentPhoto) return null;
 
-  const previewUrl = `/api/files/${currentPhoto.id}/preview`;
+  const previewUrl = `/api/files/${currentPhoto.id}/preview${previewQuery}`;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex flex-col justify-between p-4 sm:p-6 animate-in fade-in duration-200">

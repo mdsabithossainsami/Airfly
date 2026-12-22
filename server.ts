@@ -5,11 +5,19 @@ import fs from 'fs';
 import os from 'os';
 import multer from 'multer';
 import { WebSocketServer, WebSocket } from 'ws';
-import { createServer as createViteServer } from 'vite';
+import { spawn } from 'child_process';
 import JSZip from 'jszip';
 
-const PORT = 3000;
-const UPLOADS_DIR = path.join(process.cwd(), 'uploads');
+// When Airfly runs as the single-file desktop app (see app.ts), the built web
+// app is embedded in the executable and handed over through this global.
+const EMBEDDED_ASSETS = (globalThis as { __AIRFLY_ASSETS__?: Record<string, string> }).__AIRFLY_ASSETS__;
+const IS_DESKTOP_APP = Boolean(EMBEDDED_ASSETS);
+
+const PREFERRED_PORT = Number(process.env.PORT) || 3000;
+let PORT = PREFERRED_PORT;
+const UPLOADS_DIR =
+  process.env.AIRFLY_DATA_DIR ||
+  (IS_DESKTOP_APP ? path.join(os.homedir(), 'Airfly Shared') : path.join(process.cwd(), 'uploads'));
 
 // Ensure uploads directory exists
 if (!fs.existsSync(UPLOADS_DIR)) {
@@ -54,6 +62,30 @@ interface ConnectedDevice {
 const sharedFiles: Map<string, SharedFile> = new Map();
 const clipboardItems: ClipboardItem[] = [];
 const connectedDevices: Map<string, ConnectedDevice> = new Map();
+
+// Optional access PIN. When set, downloading, previewing, zipping and deleting
+// files requires the PIN (sent as the `x-airfly-pin` header or `?pin=` query).
+let accessPin: string | null = null;
+
+function isValidPin(pin: unknown): pin is string {
+  return typeof pin === 'string' && /^\d{4}$/.test(pin);
+}
+
+function requestPin(req: express.Request): string | undefined {
+  const header = req.get('x-airfly-pin');
+  if (header) return header;
+  return typeof req.query.pin === 'string' ? req.query.pin : undefined;
+}
+
+function hasPinAccess(req: express.Request): boolean {
+  return accessPin === null || requestPin(req) === accessPin;
+}
+
+// Build a Content-Disposition header that works for non-ASCII file names.
+function contentDisposition(type: 'inline' | 'attachment', filename: string): string {
+  const asciiFallback = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  return `${type}; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+}
 
 // Helper to determine file category
 function getFileCategory(mimeType: string, filename: string): SharedFile['category'] {
@@ -189,7 +221,7 @@ async function startServer() {
     // 2. Current Host Machine
     scannedDevices.push({
       ip: mainIp,
-      hostname: `${os.hostname()} (This Device / PulseLAN Host)`,
+      hostname: `${os.hostname()} (This Device / Airfly Host)`,
       macVendor: 'Intel Corporation / Apple Silicon',
       deviceCategory: os.platform() === 'darwin' || os.platform() === 'win32' ? 'pc' : 'pc',
       latencyMs: 0,
@@ -324,7 +356,7 @@ async function startServer() {
     const jitter = () => Math.floor(Math.random() * 6) - 3;
     const networks = [
       {
-        ssid: 'PulseLAN_Mesh_5G',
+        ssid: 'Airfly_Mesh_5G',
         bssid: '84:A9:3E:12:90:AB',
         rssi: Math.min(-35, -42 + jitter()),
         signalPercentage: 98,
@@ -394,9 +426,35 @@ async function startServer() {
     res.json({
       timestamp: new Date().toISOString(),
       totalCount: networks.length,
-      activeSsid: 'PulseLAN_Mesh_5G',
+      activeSsid: 'Airfly_Mesh_5G',
       networks,
     });
+  });
+
+  // 1e. Access PIN management
+  app.get('/api/pin', (_req, res) => {
+    res.json({ enabled: accessPin !== null });
+  });
+
+  app.post('/api/pin/verify', (req, res) => {
+    const { pin } = req.body ?? {};
+    res.json({ ok: accessPin === null || pin === accessPin });
+  });
+
+  app.post('/api/pin', (req, res) => {
+    const { pin, currentPin } = req.body ?? {};
+    if (accessPin !== null && currentPin !== accessPin) {
+      return res.status(403).json({ error: 'Current PIN is incorrect' });
+    }
+    if (pin === null) {
+      accessPin = null;
+    } else if (isValidPin(pin)) {
+      accessPin = pin;
+    } else {
+      return res.status(400).json({ error: 'PIN must be exactly 4 digits' });
+    }
+    broadcast({ type: 'pin:updated', enabled: accessPin !== null });
+    res.json({ success: true, enabled: accessPin !== null });
   });
 
   // 2. Get list of all shared files
@@ -423,12 +481,13 @@ async function startServer() {
 
     for (const file of reqFiles) {
       const fileId = path.basename(file.filename, path.extname(file.filename));
-      const category = getFileCategory(file.mimetype, file.originalname);
+      const originalName = Buffer.from(file.originalname, 'latin1').toString('utf8'); // fix UTF-8 filenames
+      const category = getFileCategory(file.mimetype, originalName.toLowerCase());
 
       const fileRecord: SharedFile = {
         id: fileId,
         name: file.filename,
-        originalName: Buffer.from(file.originalname, 'latin1').toString('utf8'), // fix UTF-8 filenames
+        originalName,
         size: file.size,
         mimeType: file.mimetype,
         category,
@@ -455,6 +514,9 @@ async function startServer() {
 
   // 4. File Download
   app.get('/api/files/:id/download', (req, res) => {
+    if (!hasPinAccess(req)) {
+      return res.status(403).json({ error: 'PIN required' });
+    }
     const fileRecord = sharedFiles.get(req.params.id);
     if (!fileRecord) {
       return res.status(404).json({ error: 'File not found' });
@@ -471,6 +533,9 @@ async function startServer() {
 
   // 5. Direct File Preview / Streaming (For Photos, Videos, Music)
   app.get('/api/files/:id/preview', (req, res) => {
+    if (!hasPinAccess(req)) {
+      return res.status(403).send('PIN required');
+    }
     const fileRecord = sharedFiles.get(req.params.id);
     if (!fileRecord) {
       return res.status(404).send('File not found');
@@ -486,10 +551,22 @@ async function startServer() {
     const range = req.headers.range;
 
     // Handle range header for video/audio streaming
-    if (range && (fileRecord.category === 'video' || fileRecord.category === 'audio')) {
-      const parts = range.replace(/bytes=/, '').split('-');
-      const start = parseInt(parts[0], 10);
-      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+    const rangeMatch = range ? /^bytes=(\d*)-(\d*)$/.exec(range.trim()) : null;
+    if (rangeMatch && (rangeMatch[1] || rangeMatch[2]) && (fileRecord.category === 'video' || fileRecord.category === 'audio')) {
+      let start: number;
+      let end: number;
+      if (rangeMatch[1]) {
+        start = parseInt(rangeMatch[1], 10);
+        end = rangeMatch[2] ? Math.min(parseInt(rangeMatch[2], 10), fileSize - 1) : fileSize - 1;
+      } else {
+        // Suffix range, e.g. "bytes=-500" means the last 500 bytes
+        start = Math.max(fileSize - parseInt(rangeMatch[2], 10), 0);
+        end = fileSize - 1;
+      }
+      if (start >= fileSize || start > end) {
+        res.setHeader('Content-Range', `bytes */${fileSize}`);
+        return res.status(416).end();
+      }
       const chunksize = end - start + 1;
       const fileStream = fs.createReadStream(filePath, { start, end });
 
@@ -504,13 +581,16 @@ async function startServer() {
     } else {
       res.setHeader('Content-Type', fileRecord.mimeType || 'application/octet-stream');
       res.setHeader('Content-Length', fileSize);
-      res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(fileRecord.originalName)}"`);
+      res.setHeader('Content-Disposition', contentDisposition('inline', fileRecord.originalName));
       fs.createReadStream(filePath).pipe(res);
     }
   });
 
   // 6. Delete file
   app.delete('/api/files/:id', (req, res) => {
+    if (!hasPinAccess(req)) {
+      return res.status(403).json({ error: 'PIN required' });
+    }
     const fileRecord = sharedFiles.get(req.params.id);
     if (!fileRecord) {
       return res.status(404).json({ error: 'File not found' });
@@ -537,21 +617,32 @@ async function startServer() {
 
   // 7. Bulk Zip Download
   app.post('/api/zip', async (req, res) => {
-    const { fileIds } = req.body as { fileIds: string[] };
-    if (!fileIds || !Array.isArray(fileIds) || fileIds.length === 0) {
+    if (!hasPinAccess(req)) {
+      return res.status(403).json({ error: 'PIN required' });
+    }
+    const { fileIds } = (req.body ?? {}) as { fileIds?: unknown };
+    if (!Array.isArray(fileIds) || fileIds.length === 0) {
       return res.status(400).json({ error: 'No file IDs provided' });
     }
 
     const zip = new JSZip();
+    const usedNames = new Set<string>();
     let count = 0;
 
-    for (const id of fileIds) {
+    for (const id of new Set(fileIds.filter((x): x is string => typeof x === 'string'))) {
       const fileRecord = sharedFiles.get(id);
       if (fileRecord) {
         const filePath = path.join(UPLOADS_DIR, fileRecord.name);
         if (fs.existsSync(filePath)) {
-          const content = fs.readFileSync(filePath);
-          zip.file(fileRecord.originalName, content);
+          // Avoid overwriting entries when two files share the same name
+          const ext = path.extname(fileRecord.originalName);
+          const base = fileRecord.originalName.slice(0, fileRecord.originalName.length - ext.length);
+          let entryName = fileRecord.originalName;
+          for (let n = 1; usedNames.has(entryName); n++) {
+            entryName = `${base} (${n})${ext}`;
+          }
+          usedNames.add(entryName);
+          zip.file(entryName, fs.createReadStream(filePath));
           fileRecord.downloads += 1;
           count++;
         }
@@ -562,12 +653,16 @@ async function startServer() {
       return res.status(404).json({ error: 'No valid files found to zip' });
     }
 
-    const zipBuffer = await zip.generateAsync({ type: 'nodebuffer' });
-    const zipName = `LAN_Share_Bundle_${Date.now()}.zip`;
-
+    const zipName = `Airfly_Bundle_${Date.now()}.zip`;
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="${zipName}"`);
-    res.send(zipBuffer);
+    res.setHeader('Content-Disposition', contentDisposition('attachment', zipName));
+    zip
+      .generateNodeStream({ type: 'nodebuffer', streamFiles: true })
+      .on('error', (err) => {
+        console.error('ZIP generation failed:', err);
+        res.destroy(err);
+      })
+      .pipe(res);
   });
 
   // 8. LAN Quick Clipboard Endpoints
@@ -652,7 +747,9 @@ async function startServer() {
 
   wss.on('connection', (ws, req) => {
     let deviceId = '';
-    const clientIp = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1';
+    const forwarded = req.headers['x-forwarded-for'];
+    const forwardedIp = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
+    const clientIp = forwardedIp || req.socket.remoteAddress || '127.0.0.1';
 
     ws.on('message', (messageRaw) => {
       try {
@@ -680,6 +777,7 @@ async function startServer() {
                 devices: getDeviceList(),
                 files: Array.from(sharedFiles.values()),
                 clipboard: clipboardItems,
+                pinEnabled: accessPin !== null,
               })
             );
 
@@ -753,7 +851,9 @@ async function startServer() {
     });
 
     ws.on('close', () => {
-      if (deviceId && connectedDevices.has(deviceId)) {
+      // Only remove the record if it still belongs to this socket (the same
+      // device may have reconnected on a new socket in the meantime).
+      if (deviceId && connectedDevices.get(deviceId)?.ws === ws) {
         connectedDevices.delete(deviceId);
         broadcast({
           type: 'devices:updated',
@@ -763,8 +863,34 @@ async function startServer() {
     });
   });
 
-  // Serve Vite in development or static dist in production
-  if (process.env.NODE_ENV !== 'production') {
+  // Serve the embedded app (desktop build), Vite (development) or dist (production)
+  if (EMBEDDED_ASSETS) {
+    const mimeTypes: Record<string, string> = {
+      '.html': 'text/html; charset=utf-8',
+      '.js': 'text/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.json': 'application/json',
+      '.webmanifest': 'application/manifest+json',
+      '.svg': 'image/svg+xml',
+      '.png': 'image/png',
+      '.ico': 'image/x-icon',
+      '.woff2': 'font/woff2',
+    };
+    const sendAsset = (res: express.Response, urlPath: string) => {
+      const filePath = EMBEDDED_ASSETS[urlPath];
+      res.setHeader('Content-Type', mimeTypes[path.extname(urlPath)] || 'application/octet-stream');
+      if (urlPath.startsWith('/assets/')) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+      res.send(fs.readFileSync(filePath));
+    };
+    app.get('*', (req, res) => {
+      if (EMBEDDED_ASSETS[req.path]) return sendAsset(res, req.path);
+      if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found' });
+      sendAsset(res, '/index.html');
+    });
+  } else if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -778,9 +904,54 @@ async function startServer() {
     });
   }
 
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`LAN Share Server running on http://0.0.0.0:${PORT}`);
+  // The desktop app moves to the next free port if the preferred one is taken
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE' && IS_DESKTOP_APP && PORT < PREFERRED_PORT + 20) {
+      PORT += 1;
+      server.listen(PORT, '0.0.0.0');
+      return;
+    }
+    console.error(err);
+    process.exit(1);
   });
+
+  server.on('listening', () => {
+    if (!IS_DESKTOP_APP) {
+      console.log(`Airfly server running on http://0.0.0.0:${PORT}`);
+      return;
+    }
+    const lanUrls = getLanIps().map((ip) => `http://${ip}:${PORT}`);
+    console.log('');
+    console.log('  Airfly is running!');
+    console.log('');
+    console.log(`  On this computer:   http://localhost:${PORT}`);
+    for (const url of lanUrls) {
+      console.log(`  On other devices:   ${url}`);
+    }
+    console.log('');
+    console.log(`  Shared files are saved in: ${UPLOADS_DIR}`);
+    console.log('  Keep this window open while sharing. Close it to stop Airfly.');
+    console.log('');
+    if (process.env.AIRFLY_NO_BROWSER !== '1') {
+      openBrowser(`http://localhost:${PORT}`);
+    }
+  });
+
+  server.listen(PORT, '0.0.0.0');
+}
+
+function openBrowser(url: string) {
+  const [cmd, args] =
+    process.platform === 'win32'
+      ? ['cmd', ['/c', 'start', '', url]]
+      : process.platform === 'darwin'
+        ? ['open', [url]]
+        : ['xdg-open', [url]];
+  try {
+    spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+  } catch {
+    // No browser available; the URL is printed in the console anyway.
+  }
 }
 
 startServer();
