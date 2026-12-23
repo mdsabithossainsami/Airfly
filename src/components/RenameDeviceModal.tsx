@@ -9,6 +9,8 @@ interface RenameDeviceModalProps {
   os: string;
   onClose: () => void;
   onSave: (name: string) => void;
+  /** First start: ask for a name instead of offering a rename */
+  welcome?: boolean;
 }
 
 const SUGGESTIONS: Record<DeviceType, string[]> = {
@@ -24,6 +26,7 @@ export const RenameDeviceModal: React.FC<RenameDeviceModalProps> = ({
   os,
   onClose,
   onSave,
+  welcome = false,
 }) => {
   const [name, setName] = useState(currentName);
 
@@ -59,8 +62,10 @@ export const RenameDeviceModal: React.FC<RenameDeviceModalProps> = ({
             <Icon className="h-5 w-5" />
           </div>
           <div>
-            <h3 className="text-lg font-bold text-white">Rename this device</h3>
-            <p className="text-xs text-slate-400">Other devices see this name ({os}).</p>
+            <h3 className="text-lg font-bold text-white">{welcome ? 'Welcome to Airfly!' : 'Rename this device'}</h3>
+            <p className="text-xs text-slate-400">
+              {welcome ? 'What should other devices call this ' + (deviceType === 'pc' ? 'computer' : deviceType === 'tablet' ? 'tablet' : 'phone') + '?' : `Other devices see this name (${os}).`}
+            </p>
           </div>
         </div>
         <div>
@@ -91,7 +96,7 @@ export const RenameDeviceModal: React.FC<RenameDeviceModalProps> = ({
           disabled={!valid}
           className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-600/30 transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          <Check className="h-4 w-4" /> Save name
+          <Check className="h-4 w-4" /> {welcome ? 'Continue' : 'Save name'}
         </button>
       </form>
     </div>

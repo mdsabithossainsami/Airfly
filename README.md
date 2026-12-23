@@ -5,19 +5,21 @@ Fast, offline file, photo, camera and clipboard sharing between devices on the s
 ## Features
 
 - **File sharing:** drag and drop files or whole folders and share them with every device on the network (up to 2 GB per file, 20 files per upload).
-- **Gallery & preview:** browse shared files by type (photos, videos, documents, archives), preview photos in a lightbox, and stream video/audio.
+- **File list & preview:** a simple list with photo thumbnails, filters (photos, videos, documents, other) and search. Photos, videos and music open right inside Airfly.
 - **Bulk ZIP download:** select several files and download them as one ZIP.
-- **Camera share:** take a photo with the device camera and share it right away.
+- **Camera share:** on phones, the Camera button takes a photo and shares it right away.
+- **Shared folder:** shared files are kept with their real names in the **Airfly Shared** folder and stay shared after a restart. Files you copy into that folder are shared automatically. The computer running Airfly has an **Open folder** button.
 - **LAN clipboard:** send text, links or code snippets from one device to another.
 - **Live device list:** see which devices are connected right now (WebSocket based).
-- **Rename your device:** click the device name at the top (on any screen size) to give it a friendly name like "Office Laptop". Every device sees the new name right away.
+- **Device names:** on first start Airfly asks what to call the device and suggests a name (the computer's name, or the phone's model in the Android app). Click the name at the top to change it later. Every device sees the new name right away.
 - **Transfer summary:** total sent and downloaded, number of transfers, average, live and peak speed.
 - **Activity log:** every upload and download with size, speed, duration, sender and receiver, with search and filters.
 - **Storage:** real free disk space on the computer running Airfly and how much Airfly uses.
 - **QR connect:** scan a QR code with your phone to open Airfly on it, or copy one of the listed addresses.
 - **PIN protection:** set a 4-digit PIN that every device must enter before downloading, previewing or deleting files. The PIN is enforced by the server, and too many wrong tries lock it for a while.
 - **Real Windows app:** Airfly for Windows is a normal desktop app with its own window, icon and Start Menu entry. No browser, no terminal and no `localhost` address to open. A Quit button closes it.
-- **Sound notifications and a compact mode.**
+- **Notifications:** sounds, and a desktop notification when a file arrives while the Airfly window is in the background.
+- **Update check:** the computer running Airfly and the Android app say when a new version is on GitHub.
 
 ## Security
 
@@ -78,7 +80,9 @@ Shared files are saved in the **Airfly Shared** folder in your home folder.
 2. Make sure Airfly is running on a computer on the same Wi-Fi.
 3. Open the Airfly app and tap **Find Airfly on this Wi-Fi**, or type the address the computer shows (e.g. `192.168.1.5:3000`).
 
-The app remembers the computer, lets you pick files or take photos to share, and saves downloads to **Downloads/Airfly**. Press Back on the main screen to connect to another computer.
+If several computers run Airfly, the app lists them by name. It remembers the computer, searches again by itself if the computer's address changed, lets you pick files or take photos to share, and saves downloads to **Downloads/Airfly**. Press Back on the main screen to connect to another computer.
+
+You can also send to Airfly from any app: tap **Share** in Gallery, Files, WhatsApp and so on, and choose **Airfly**.
 
 ### iPhone / iPad (home-screen app)
 
@@ -151,7 +155,7 @@ scripts/windows/        Windows installers (install.ps1, Install-Airfly.bat) and
 android/                Android app (connects to Airfly on a computer)
 public/                 App icon, PWA manifest and service worker
 src/App.tsx             Main app state and layout
-src/components/         UI components (upload zone, gallery, clipboard, camera, ...)
+src/components/         UI components (upload zone, file list, clipboard, devices, ...)
 src/utils/              Device detection, formatting and sound helpers
 src/types.ts            Shared TypeScript types
 uploads/                Shared files are stored here in development (git-ignored)
@@ -159,5 +163,5 @@ uploads/                Shared files are stored here in development (git-ignored
 
 ## Notes
 
-- Shared files, clipboard items, the activity log and the PIN are kept in memory. Restarting the server clears them (uploaded files remain on disk).
+- Shared files, the activity log and the computer's name are saved in the shared folder (`.airfly-state.json`) and survive a restart. Clipboard items and the PIN are kept in memory only.
 - The apps are not code-signed. On Windows use the one-line PowerShell install to avoid the SmartScreen warning; fully removing it for browser downloads needs a paid code-signing certificate.

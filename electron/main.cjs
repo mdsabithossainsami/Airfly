@@ -128,6 +128,9 @@ function start() {
       quitting = true;
       app.quit();
     },
+    openFolder(dir) {
+      shell.openPath(dir);
+    },
     onError(err) {
       dialog.showErrorBox('Airfly could not start', String((err && err.message) || err));
       app.exit(1);
