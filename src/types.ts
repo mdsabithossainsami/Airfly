@@ -38,6 +38,8 @@ export interface ClipboardItem {
 
 export interface NetworkInfo {
   hostname: string;
+  /** Name of the computer running Airfly, as chosen in the app */
+  name?: string;
   ips: string[];
   port: number;
   appUrl: string;
@@ -93,8 +95,15 @@ export interface UploadProgress {
   bytesUploaded: number;
   percentage: number;
   speedBytesPerSec: number;
-  status: 'uploading' | 'completed' | 'error';
+  status: 'queued' | 'uploading' | 'completed' | 'error';
   errorMessage?: string;
 }
 
 export type FilterTab = 'all' | FileCategory | 'clipboard';
+
+export interface UpdateInfo {
+  current: string;
+  latest: string | null;
+  available: boolean;
+  url: string;
+}

@@ -1,243 +1,137 @@
 import React, { useRef, useState } from 'react';
-import { Upload, Camera, FileUp, Image as ImageIcon, CheckCircle2, AlertCircle, FolderPlus, FolderArchive } from 'lucide-react';
+import { Upload, Camera, FolderPlus, Images, CheckCircle2, AlertCircle, X, Clock } from 'lucide-react';
 import { UploadProgress } from '../types';
-import { formatBytes } from '../utils/device';
+import { formatBytes, formatSpeed } from '../utils/device';
 
 interface UploadZoneProps {
-  onUploadFiles: (files: FileList | File[]) => void;
+  onUploadFiles: (files: File[]) => void;
   uploadsProgress: UploadProgress[];
+  onCancelUpload: (id: string) => void;
+  isMobile: boolean;
 }
 
-export const UploadZone: React.FC<UploadZoneProps> = ({
-  onUploadFiles,
-  uploadsProgress,
-}) => {
+/* eslint-disable @typescript-eslint/no-explicit-any */
+/** Reads every file of a dropped folder (browsers return at most 100 entries per call). */
+async function readEntry(entry: any, out: File[]): Promise<void> {
+  if (entry.isFile) {
+    await new Promise<void>((resolve) => entry.file((f: File) => (out.push(f), resolve()), () => resolve()));
+  } else if (entry.isDirectory) {
+    const reader = entry.createReader();
+    for (;;) {
+      const batch: any[] = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
+      if (batch.length === 0) break;
+      for (const child of batch) await readEntry(child, out);
+    }
+  }
+}
+
+export const UploadZone: React.FC<UploadZoneProps> = ({ onUploadFiles, uploadsProgress, onCancelUpload, isMobile }) => {
   const [isDragOver, setIsDragOver] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
-  const photoInputRef = useRef<HTMLInputElement>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const mediaInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
 
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(true);
+  const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = ''; // so the same file can be chosen again
+    if (files.length) onUploadFiles(files);
   };
 
-  const handleDragLeave = (e: React.DragEvent) => {
+  const drop = async (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
-  };
-
-  const handleDrop = async (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(false);
-
-    const items = e.dataTransfer.items;
-    if (items && items.length > 0) {
-      const extractedFiles: File[] = [];
-
-      const readEntry = async (entry: any): Promise<void> => {
-        if (entry.isFile) {
-          return new Promise((resolve) => {
-            entry.file((f: File) => {
-              extractedFiles.push(f);
-              resolve();
-            });
-          });
-        } else if (entry.isDirectory) {
-          const dirReader = entry.createReader();
-          return new Promise((resolve) => {
-            dirReader.readEntries(async (entries: any[]) => {
-              for (const childEntry of entries) {
-                await readEntry(childEntry);
-              }
-              resolve();
-            });
-          });
-        }
-      };
-
-      const promises: Promise<void>[] = [];
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        if (item.webkitGetAsEntry) {
-          const entry = item.webkitGetAsEntry();
-          if (entry) promises.push(readEntry(entry));
-        } else {
-          const file = item.getAsFile();
-          if (file) extractedFiles.push(file);
-        }
-      }
-
-      await Promise.all(promises);
-      if (extractedFiles.length > 0) {
-        onUploadFiles(extractedFiles);
-      }
-    } else if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      onUploadFiles(e.dataTransfer.files);
+    const items: DataTransferItem[] = e.dataTransfer.items ? Array.from(e.dataTransfer.items) : [];
+    const entries = items.map((item) => (item.webkitGetAsEntry ? item.webkitGetAsEntry() : null));
+    if (entries.some(Boolean)) {
+      const files: File[] = [];
+      for (const entry of entries) if (entry) await readEntry(entry, files);
+      if (files.length) onUploadFiles(files);
+    } else if (e.dataTransfer.files?.length) {
+      onUploadFiles(Array.from(e.dataTransfer.files));
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      onUploadFiles(e.target.files);
-    }
-  };
-
-  const activeUploads = uploadsProgress.filter((p) => p.status === 'uploading');
+  const active = uploadsProgress.filter((u) => u.status === 'uploading' || u.status === 'queued');
+  const button =
+    'flex flex-1 min-w-[7.5rem] cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2.5 text-sm font-semibold text-slate-200 transition hover:border-indigo-400/50 hover:bg-slate-900';
 
   return (
-    <div className="space-y-4">
-      {/* Hidden File & Folder Inputs */}
-      <input
-        type="file"
-        ref={fileInputRef}
-        onChange={handleFileChange}
-        multiple
-        className="hidden"
-      />
-      <input
-        type="file"
-        ref={folderInputRef}
-        onChange={handleFileChange}
-        // @ts-ignore
-        webkitdirectory=""
-        // @ts-ignore
-        directory=""
-        multiple
-        className="hidden"
-      />
-      <input
-        type="file"
-        ref={photoInputRef}
-        onChange={handleFileChange}
-        accept="image/*,video/*"
-        multiple
-        className="hidden"
-      />
-      <input
-        type="file"
-        ref={cameraInputRef}
-        onChange={handleFileChange}
-        accept="image/*"
-        capture="environment"
-        className="hidden"
-      />
+    <div className="space-y-3">
+      <input ref={fileInput} type="file" multiple className="hidden" onChange={pick} />
+      <input ref={mediaInput} type="file" multiple accept="image/*,video/*" className="hidden" onChange={pick} />
+      <input ref={cameraInput} type="file" accept="image/*" capture="environment" className="hidden" onChange={pick} />
+      <input ref={folderInput} type="file" multiple webkitdirectory="" className="hidden" onChange={pick} />
 
-      {/* Primary Dropzone - Bento Highlight Card */}
       <div
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-        onClick={() => fileInputRef.current?.click()}
-        className={`relative cursor-pointer rounded-3xl border transition-all p-8 text-center flex flex-col items-center justify-center gap-4 ${
-          isDragOver
-            ? 'bg-indigo-600 border-indigo-400 text-white scale-[1.01] shadow-2xl shadow-indigo-600/40'
-            : 'bg-indigo-600/20 border-indigo-500/30 text-white hover:bg-indigo-600/30 hover:border-indigo-500/60'
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDragOver(true);
+        }}
+        onDragLeave={() => setIsDragOver(false)}
+        onDrop={drop}
+        onClick={() => fileInput.current?.click()}
+        className={`flex cursor-pointer flex-col items-center gap-4 rounded-3xl border-2 border-dashed p-6 text-center transition sm:p-8 ${
+          isDragOver ? 'border-indigo-400 bg-indigo-600/30' : 'border-indigo-500/30 bg-indigo-600/10 hover:border-indigo-400/60 hover:bg-indigo-600/15'
         }`}
       >
-        <div className="w-16 h-16 rounded-2xl bg-indigo-600 flex items-center justify-center text-white shadow-lg shadow-indigo-600/40">
-          <Upload className="w-8 h-8" />
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-600 text-white shadow-lg shadow-indigo-600/40">
+          <Upload className="h-7 w-7" />
         </div>
-
-        <div className="space-y-1.5">
-          <h3 className="font-bold text-white text-lg tracking-tight">
-            Drag & Drop Files or <span className="text-amber-400 font-extrabold">Folders</span>
-          </h3>
-          <p className="text-xs text-slate-300 max-w-md mx-auto leading-relaxed">
-            Drop files or whole folders here. Everyone on this Wi-Fi gets them instantly.
-          </p>
+        <div>
+          <h3 className="text-lg font-bold text-white">{isMobile ? 'Tap to send files' : 'Drop files here to send'}</h3>
+          <p className="mt-1 text-sm text-slate-400">Every device on this Wi-Fi can download them right away.</p>
         </div>
-
-        {/* Quick Capture Actions */}
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="flex flex-wrap items-center justify-center gap-2.5 pt-2 w-full max-w-lg"
-        >
-          <button
-            type="button"
-            onClick={() => folderInputRef.current?.click()}
-            className="flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
-          >
-            <FolderPlus className="w-4 h-4 text-amber-400" />
-            <span>Folder Drop</span>
+        <div className="flex w-full max-w-md flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
+          <button type="button" className={button} onClick={() => mediaInput.current?.click()}>
+            <Images className="h-4 w-4 text-emerald-400" /> Photos
           </button>
-
-          <button
-            type="button"
-            onClick={() => photoInputRef.current?.click()}
-            className="flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-900 text-slate-200 text-xs font-bold flex items-center justify-center gap-2 transition-all border border-slate-700/60 hover:border-indigo-500/50 cursor-pointer"
-          >
-            <ImageIcon className="w-4 h-4 text-emerald-400" />
-            <span>Photos</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => cameraInputRef.current?.click()}
-            className="flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-900 text-slate-200 text-xs font-bold flex items-center justify-center gap-2 transition-all border border-slate-700/60 hover:border-indigo-500/50 cursor-pointer"
-          >
-            <Camera className="w-4 h-4 text-indigo-400" />
-            <span>Camera</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-900 text-slate-200 text-xs font-bold flex items-center justify-center gap-2 transition-all border border-slate-700/60 hover:border-indigo-500/50 cursor-pointer"
-          >
-            <FileUp className="w-4 h-4 text-purple-400" />
-            <span>Files</span>
-          </button>
+          {isMobile ? (
+            <button type="button" className={button} onClick={() => cameraInput.current?.click()}>
+              <Camera className="h-4 w-4 text-sky-400" /> Camera
+            </button>
+          ) : (
+            <button type="button" className={button} onClick={() => folderInput.current?.click()}>
+              <FolderPlus className="h-4 w-4 text-amber-400" /> Folder
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Upload Progress Tracker */}
       {uploadsProgress.length > 0 && (
-        <div className="bg-slate-900/40 border border-slate-800 rounded-3xl p-5 space-y-3 backdrop-blur-xs">
-          <div className="flex items-center justify-between">
-            <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest">
-              Live Transfers ({uploadsProgress.length})
-            </h4>
-            {activeUploads.length > 0 && (
-              <span className="text-xs font-semibold text-indigo-400 animate-pulse flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
-                Sending…
-              </span>
-            )}
+        <div className="space-y-2 rounded-2xl border border-white/5 bg-slate-900/60 p-3">
+          <div className="flex items-center justify-between px-1 text-xs text-slate-400">
+            <span className="font-semibold uppercase tracking-wider">Sending</span>
+            {active.length > 0 && <span>{active.length} left</span>}
           </div>
-
-          <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-            {uploadsProgress.map((item) => (
-              <div
-                key={item.id}
-                className="p-3 rounded-2xl bg-slate-800/40 border border-slate-700/50 text-xs space-y-2"
-              >
-                <div className="flex items-center justify-between font-semibold text-slate-200">
-                  <span className="truncate max-w-[220px] sm:max-w-md">{item.fileName}</span>
-                  <div className="flex items-center gap-2 text-slate-400 shrink-0 font-mono text-[11px]">
-                    <span>{formatBytes(item.bytesUploaded)} / {formatBytes(item.fileSize)}</span>
-                    {item.status === 'completed' && (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    )}
-                    {item.status === 'error' && (
-                      <AlertCircle className="w-4 h-4 text-rose-400" />
-                    )}
-                  </div>
+          <div className="max-h-56 space-y-1.5 overflow-y-auto">
+            {uploadsProgress.map((u) => (
+              <div key={u.id} className="rounded-xl bg-slate-800/50 px-3 py-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate font-medium text-slate-200">{u.fileName}</span>
+                  <span className="shrink-0 text-slate-400">
+                    {u.status === 'uploading' && `${u.percentage}% · ${formatSpeed(u.speedBytesPerSec)}`}
+                    {u.status === 'queued' && formatBytes(u.fileSize)}
+                    {u.status === 'completed' && formatBytes(u.fileSize)}
+                    {u.status === 'error' && (u.errorMessage || 'Failed')}
+                  </span>
+                  {u.status === 'completed' && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />}
+                  {u.status === 'error' && <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />}
+                  {u.status === 'queued' && <Clock className="h-4 w-4 shrink-0 text-slate-500" />}
+                  {(u.status === 'uploading' || u.status === 'queued' || u.status === 'error') && (
+                    <button
+                      type="button"
+                      onClick={() => onCancelUpload(u.id)}
+                      title={u.status === 'error' ? 'Remove' : 'Cancel'}
+                      className="shrink-0 cursor-pointer rounded-md p-0.5 text-slate-500 hover:bg-slate-700 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
-
-                {item.status === 'uploading' && (
-                  <div>
-                    <div className="w-full h-1.5 bg-slate-700 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-indigo-500 transition-all duration-200 rounded-full"
-                        style={{ width: `${item.percentage}%` }}
-                      ></div>
-                    </div>
-                    <div className="flex justify-between text-[10px] text-slate-400 mt-1 font-mono">
-                      <span>{item.percentage}%</span>
-                      <span>{formatBytes(item.speedBytesPerSec)}/s</span>
-                    </div>
+                {u.status === 'uploading' && (
+                  <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-slate-700">
+                    <div className="h-full rounded-full bg-indigo-500 transition-all" style={{ width: `${u.percentage}%` }} />
                   </div>
                 )}
               </div>

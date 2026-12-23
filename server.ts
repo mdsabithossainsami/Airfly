@@ -20,11 +20,12 @@ interface DesktopHost {
   onReady: (port: number) => void;
   onQuit: () => void;
   onError: (err: Error) => void;
+  openFolder?: (dir: string) => void;
 }
 const DESKTOP_HOST = (globalThis as { __AIRFLY_HOST__?: DesktopHost }).__AIRFLY_HOST__;
 const IS_DESKTOP_APP = Boolean(EMBEDDED_ASSETS || DESKTOP_HOST);
 
-const APP_VERSION: string = process.env.AIRFLY_VERSION || process.env.npm_package_version || '1.2.0';
+const APP_VERSION: string = process.env.AIRFLY_VERSION || process.env.npm_package_version || '1.3.0';
 const PREFERRED_PORT = Number(process.env.PORT) || 3000;
 let PORT = PREFERRED_PORT;
 const UPLOADS_DIR =
@@ -219,8 +220,11 @@ const transferTotals = {
   since: new Date().toISOString(),
 };
 
+// The name the computer running Airfly chose for itself (rename in the app)
+let hostDisplayName: string | null = null;
+
 function hostName(): string {
-  return `${os.hostname()} (Airfly)`;
+  return hostDisplayName || os.hostname();
 }
 
 function getTransferStats() {
@@ -291,7 +295,154 @@ function getLanIps(): string[] {
   return ips.length > 0 ? ips : ['127.0.0.1'];
 }
 
+// ---------------------------------------------------------------- Shared folder
+// Files are saved in the shared folder under their real names, and the list
+// of files and the transfer history are kept in .airfly-state.json there, so
+// both survive a restart. Files copied into the folder by hand are shared too.
+
+const STATE_FILE = path.join(UPLOADS_DIR, '.airfly-state.json');
+const TEMP_PREFIX = '.airfly-upload-';
+const reservedNames = new Set<string>();
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function saveStateSoon() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(writeState, 500);
+}
+
+function writeState() {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  {
+    const state = {
+      version: 1,
+      files: Array.from(sharedFiles.values()),
+      transfers: transfers.slice(0, 300),
+      totals: transferTotals,
+      hostDisplayName,
+    };
+    const tmp = STATE_FILE + '.tmp';
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(state));
+      fs.renameSync(tmp, STATE_FILE);
+    } catch (err) {
+      console.error('Could not save Airfly state:', err);
+    }
+  }
+}
+
+// Save pending changes when Airfly closes
+process.on('exit', () => {
+  if (saveTimer) writeState();
+});
+
+function loadState() {
+  // Leftovers of uploads that were cut off
+  for (const name of safeReaddir(UPLOADS_DIR)) {
+    if (name.startsWith(TEMP_PREFIX)) fs.rmSync(path.join(UPLOADS_DIR, name), { force: true });
+  }
+  try {
+    const state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    for (const f of (state.files || []) as SharedFile[]) {
+      if (f && typeof f.id === 'string' && typeof f.name === 'string' && fs.existsSync(path.join(UPLOADS_DIR, path.basename(f.name)))) {
+        sharedFiles.set(f.id, { ...f, name: path.basename(f.name) });
+      }
+    }
+    if (Array.isArray(state.transfers)) transfers.push(...(state.transfers as TransferRecord[]).slice(0, 300));
+    if (state.totals && typeof state.totals === 'object') Object.assign(transferTotals, state.totals);
+    if (typeof state.hostDisplayName === 'string') hostDisplayName = cleanName(state.hostDisplayName, '') || null;
+  } catch {
+    // first start, or the state file is missing or broken
+  }
+  syncFolder();
+}
+
+function safeReaddir(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+/** A file name that is valid on Windows, macOS and Linux and not taken yet. */
+function uniqueFileName(original: string): string {
+  let name = original.replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_').replace(/[. ]+$/, '').trim();
+  if (!name || name.startsWith('.')) name = `file${name}`;
+  const ext = path.extname(name).slice(0, 20);
+  let base = name.slice(0, name.length - path.extname(name).length).slice(0, 150) || 'file';
+  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(base)) base = `_${base}`;
+  let candidate = base + ext;
+  for (let n = 1; fs.existsSync(path.join(UPLOADS_DIR, candidate)) || reservedNames.has(candidate.toLowerCase()); n++) {
+    candidate = `${base} (${n})${ext}`;
+  }
+  reservedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+function mimeFor(name: string): string {
+  const mime = (express.static as unknown as { mime?: { lookup?: (p: string) => string } }).mime;
+  try {
+    return mime?.lookup?.(name) || 'application/octet-stream';
+  } catch {
+    return 'application/octet-stream';
+  }
+}
+
+let onFolderChange: ((added: SharedFile[], removedIds: string[]) => void) | null = null;
+
+/** Adds files copied into the shared folder and forgets files deleted from it. */
+function syncFolder() {
+  const onDisk = new Set(safeReaddir(UPLOADS_DIR));
+  const known = new Set(Array.from(sharedFiles.values(), (f) => f.name));
+  const removedIds: string[] = [];
+  for (const f of sharedFiles.values()) {
+    if (!onDisk.has(f.name)) removedIds.push(f.id);
+  }
+  removedIds.forEach((id) => sharedFiles.delete(id));
+
+  const added: SharedFile[] = [];
+  for (const name of onDisk) {
+    if (name.startsWith('.') || known.has(name) || reservedNames.has(name.toLowerCase()) || /^desktop\.ini$|^thumbs\.db$/i.test(name)) continue;
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(path.join(UPLOADS_DIR, name));
+    } catch {
+      continue;
+    }
+    if (!stat.isFile()) continue;
+    const mimeType = mimeFor(name);
+    const record: SharedFile = {
+      id: crypto.randomUUID(),
+      name,
+      originalName: name,
+      size: stat.size,
+      mimeType,
+      category: getFileCategory(mimeType, name.toLowerCase()),
+      uploadedAt: stat.mtime.toISOString(),
+      uploaderId: HOST_ID,
+      uploaderName: hostName(),
+      uploaderDevice: hostName(),
+      uploaderDeviceType: 'pc',
+      downloads: 0,
+    };
+    sharedFiles.set(record.id, record);
+    added.push(record);
+  }
+  if (added.length || removedIds.length) {
+    saveStateSoon();
+    onFolderChange?.(added, removedIds);
+  }
+}
+
+function sortedFiles(): SharedFile[] {
+  return Array.from(sharedFiles.values()).sort(
+    (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
+  );
+}
+
 async function startServer() {
+  loadState();
   const app = express();
   const server = http.createServer(app);
 
@@ -331,10 +482,9 @@ async function startServer() {
     destination: (_req, _file, cb) => {
       cb(null, UPLOADS_DIR);
     },
-    filename: (_req, file, cb) => {
-      const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-      const ext = path.extname(file.originalname);
-      cb(null, `${uniqueSuffix}${ext}`);
+    // Written under a hidden temporary name, renamed to the real name when complete
+    filename: (_req, _file, cb) => {
+      cb(null, `${TEMP_PREFIX}${crypto.randomUUID()}.part`);
     },
   });
 
@@ -353,6 +503,7 @@ async function startServer() {
     const appUrl = process.env.APP_URL || '';
     res.json({
       hostname: os.hostname(),
+      name: hostName(),
       ips,
       port: PORT,
       appUrl,
@@ -399,6 +550,28 @@ async function startServer() {
     res.json({ transfers: transfers.slice(0, 200), stats: getTransferStats() });
   });
 
+  // Open the shared folder in Explorer / Finder (only on the computer running Airfly)
+  app.post('/api/open-folder', (req, res) => {
+    if (!isLoopback(req)) return res.status(403).json({ error: 'Not allowed' });
+    if (DESKTOP_HOST?.openFolder) {
+      DESKTOP_HOST.openFolder(UPLOADS_DIR);
+    } else {
+      const [cmd, args] =
+        process.platform === 'win32' ? ['explorer', [UPLOADS_DIR]] : process.platform === 'darwin' ? ['open', [UPLOADS_DIR]] : ['xdg-open', [UPLOADS_DIR]];
+      try {
+        spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+      } catch {
+        // no file manager available
+      }
+    }
+    res.json({ success: true });
+  });
+
+  // Is a newer Airfly available on GitHub? (checked at most every 6 hours)
+  app.get('/api/update', async (req, res) => {
+    res.json({ current: APP_VERSION, ...(await latestRelease()) });
+  });
+
   // Quit the desktop app (only from the computer running it)
   app.post('/api/shutdown', (req, res) => {
     if (!IS_DESKTOP_APP || !isLoopback(req)) {
@@ -443,10 +616,7 @@ async function startServer() {
 
   // 2. Get list of all shared files
   app.get('/api/files', (_req, res) => {
-    const fileList = Array.from(sharedFiles.values()).sort(
-      (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
-    );
-    res.json(fileList);
+    res.json(sortedFiles());
   });
 
   // 3. Upload file(s)
@@ -471,7 +641,7 @@ async function startServer() {
     const newFiles: SharedFile[] = [];
 
     for (const file of reqFiles) {
-      const fileId = path.basename(file.filename, path.extname(file.filename));
+      const fileId = crypto.randomUUID();
       // fix UTF-8 file names, drop any folder part and control characters
       const originalName = cleanName(
         path.basename(Buffer.from(file.originalname, 'latin1').toString('utf8').replace(/\\/g, '/')),
@@ -479,10 +649,16 @@ async function startServer() {
         200
       );
       const category = getFileCategory(file.mimetype, originalName.toLowerCase());
+      const finalName = uniqueFileName(originalName);
+      try {
+        fs.renameSync(file.path, path.join(UPLOADS_DIR, finalName));
+      } finally {
+        reservedNames.delete(finalName.toLowerCase());
+      }
 
       const fileRecord: SharedFile = {
         id: fileId,
-        name: file.filename,
+        name: finalName,
         originalName,
         size: file.size,
         mimeType: file.mimetype,
@@ -498,6 +674,7 @@ async function startServer() {
       sharedFiles.set(fileId, fileRecord);
       newFiles.push(fileRecord);
     }
+    saveStateSoon();
 
     // Broadcast file addition to all connected devices via WebSocket
     broadcast({
@@ -638,6 +815,7 @@ async function startServer() {
     }
 
     sharedFiles.delete(req.params.id);
+    saveStateSoon();
 
     broadcast({
       type: 'file:deleted',
@@ -789,6 +967,26 @@ async function startServer() {
     }
   });
 
+  // Files added to or deleted from the shared folder by hand
+  onFolderChange = (added, removedIds) => {
+    if (added.length) broadcast({ type: 'files:added', files: added });
+    for (const id of removedIds) broadcast({ type: 'file:deleted', fileId: id });
+  };
+  setInterval(() => {
+    try {
+      syncFolder();
+    } catch (err) {
+      console.error('Shared folder check failed:', err);
+    }
+  }, 10_000).unref();
+
+  /** The computer running Airfly names itself through the app. */
+  function rememberHostName(ws: WebSocket, req: { socket: { remoteAddress?: string } }, name: string) {
+    if (!isLoopback(req) || !name || name === hostDisplayName) return;
+    hostDisplayName = name;
+    saveStateSoon();
+  }
+
   function broadcast(data: any, excludeWs?: WebSocket) {
     const payload = JSON.stringify(data);
     for (const device of connectedDevices.values()) {
@@ -822,6 +1020,7 @@ async function startServer() {
     if (record.bytes >= 256 * 1024) {
       transferTotals.peakSpeedBps = Math.max(transferTotals.peakSpeedBps, record.speedBps);
     }
+    saveStateSoon();
     broadcast({ type: 'transfer:logged', transfer: record, stats: getTransferStats() });
   }
 
@@ -867,13 +1066,14 @@ async function startServer() {
             };
 
             connectedDevices.set(deviceId, deviceRecord);
+            rememberHostName(ws, req, deviceRecord.name);
 
             // Send initial state to newly connected client
             ws.send(
               JSON.stringify({
                 type: 'init:state',
                 devices: getDeviceList(),
-                files: Array.from(sharedFiles.values()),
+                files: sortedFiles(),
                 clipboard: clipboardItems,
                 pinEnabled: accessPin !== null,
                 transfers: transfers.slice(0, 200),
@@ -893,6 +1093,7 @@ async function startServer() {
             if (deviceId && connectedDevices.has(deviceId)) {
               const d = connectedDevices.get(deviceId)!;
               d.name = cleanName(msg.name, d.name);
+              rememberHostName(ws, req, d.name);
               d.deviceType = msg.deviceType ? cleanDeviceType(msg.deviceType) : d.deviceType;
               broadcast({
                 type: 'devices:updated',
@@ -1052,6 +1253,36 @@ async function startServer() {
   }
 
   server.listen(PORT, '0.0.0.0');
+}
+
+const RELEASES_URL = 'https://github.com/mdsabithossainsami/Airfly/releases/latest';
+let releaseCache: { at: number; latest: string | null } = { at: 0, latest: null };
+
+/** Newest released version, from GitHub (needs internet; null when offline). */
+async function latestRelease(): Promise<{ latest: string | null; available: boolean; url: string }> {
+  if (Date.now() - releaseCache.at > 6 * 3600_000) {
+    try {
+      const res = await fetch('https://api.github.com/repos/mdsabithossainsami/Airfly/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Airfly' },
+        signal: AbortSignal.timeout(5000),
+      });
+      const data = (await res.json()) as { tag_name?: string };
+      releaseCache = { at: Date.now(), latest: data.tag_name ? data.tag_name.replace(/^v/, '') : null };
+    } catch {
+      releaseCache = { at: Date.now() - 5.5 * 3600_000, latest: releaseCache.latest }; // retry in 30 minutes
+    }
+  }
+  const latest = releaseCache.latest;
+  return { latest, available: Boolean(latest && isNewer(latest, APP_VERSION)), url: RELEASES_URL };
+}
+
+function isNewer(a: string, b: string): boolean {
+  const pa = a.split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  }
+  return false;
 }
 
 /** Port of an Airfly that already runs on this computer, if any. */

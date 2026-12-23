@@ -2,7 +2,12 @@ package app.airfly;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.content.DialogInterface;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Context;
@@ -49,8 +54,15 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.URL;
+import java.io.OutputStream;
+import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import org.json.JSONObject;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -90,6 +102,8 @@ public class MainActivity extends Activity {
     private Uri cameraUri;
     private ExecutorService scanPool;
     private final AtomicBoolean busy = new AtomicBoolean(false);
+    /** Files shared to Airfly from another app, sent once connected */
+    private final List<Uri> pendingShares = new ArrayList<Uri>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -112,10 +126,61 @@ public class MainActivity extends Activity {
             requestPermissions(new String[] {Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
         }
 
+        takeSharedFiles(getIntent());
+
         String saved = prefs.getString(PREF_SERVER, "");
         if (saved.length() > 0) {
             addressInput.setText(saved.replaceFirst("^https?://", ""));
             connect(saved, true);
+        }
+        checkForUpdate();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (takeSharedFiles(intent) && serverUrl != null && web.getVisibility() == View.VISIBLE) {
+            sendPendingShares();
+        }
+    }
+
+    // ---------------------------------------------------------------- This phone
+
+    /** The phone's name as set in Android settings, e.g. "Galaxy A52". */
+    private String phoneName() {
+        String name = null;
+        try {
+            if (Build.VERSION.SDK_INT >= 25) name = Settings.Global.getString(getContentResolver(), "device_name");
+        } catch (Exception ignored) {
+        }
+        if (name == null || name.trim().length() == 0) {
+            String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+            String model = Build.MODEL == null ? "Android phone" : Build.MODEL.trim();
+            if (maker.length() > 0 && !model.toLowerCase().startsWith(maker.toLowerCase())) {
+                model = Character.toUpperCase(maker.charAt(0)) + maker.substring(1) + " " + model;
+            }
+            name = model;
+        }
+        name = name.trim();
+        return name.length() > 40 ? name.substring(0, 40) : name;
+    }
+
+    /** A stable id for this phone, shared with the web page so its files show as "You". */
+    private String phoneId() {
+        String id = prefs.getString("device_id", "");
+        if (id.length() == 0) {
+            id = "android_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+            prefs.edit().putString("device_id", id).apply();
+        }
+        return id;
+    }
+
+    private static String enc(String s) {
+        try {
+            return URLEncoder.encode(s, "UTF-8").replace("+", "%20");
+        } catch (Exception e) {
+            return "Android";
         }
     }
 
@@ -269,21 +334,28 @@ public class MainActivity extends Activity {
 
     /** True if an Airfly server answers at the given base URL. */
     static boolean isAirfly(String baseUrl, int connectTimeout, int readTimeout) {
+        return airflyName(baseUrl, connectTimeout, readTimeout) != null;
+    }
+
+    /** Name of the computer if an Airfly server answers at the base URL, else null. */
+    static String airflyName(String baseUrl, int connectTimeout, int readTimeout) {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(baseUrl + "/api/network-info").openConnection();
             c.setConnectTimeout(connectTimeout);
             c.setReadTimeout(readTimeout);
-            if (c.getResponseCode() != 200) return false;
+            if (c.getResponseCode() != 200) return null;
             InputStream in = c.getInputStream();
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[2048];
             int n;
             while ((n = in.read(buf)) > 0 && out.size() < 16384) out.write(buf, 0, n);
-            String body = out.toString("UTF-8");
-            return body.contains("\"hostname\"") && body.contains("\"ips\"");
+            JSONObject info = new JSONObject(out.toString("UTF-8"));
+            if (!info.has("hostname") || !info.has("ips")) return null;
+            String name = info.optString("name", "");
+            return name.length() > 0 ? name : info.optString("hostname", "Computer");
         } catch (Exception e) {
-            return false;
+            return null;
         } finally {
             if (c != null) c.disconnect();
         }
@@ -312,7 +384,8 @@ public class MainActivity extends Activity {
                         if (ok) {
                             openAirfly(url);
                         } else if (automatic) {
-                            setStatus("Airfly was not found at the last address. Make sure it is running, then try again.", true);
+                            // The computer may have a new address: look for it
+                            findAutomatically();
                         } else {
                             setStatus("Could not reach Airfly at this address. Check that Airfly is running "
                                     + "and that both devices are on the same Wi-Fi.", true);
@@ -331,6 +404,7 @@ public class MainActivity extends Activity {
         connectView.setVisibility(View.GONE);
         web.setVisibility(View.VISIBLE);
         if (!sameServer || web.getUrl() == null) web.loadUrl(url + "/");
+        sendPendingShares();
     }
 
     /** Lists the IPv4 /24 networks this phone is on, e.g. "192.168.1.". */
@@ -360,10 +434,10 @@ public class MainActivity extends Activity {
             return;
         }
         setBusy(true);
-        setStatus("Searching for Airfly on " + prefixes.get(0) + "x ...", false);
+        setStatus("Looking for Airfly on this Wi-Fi ...", false);
 
         final int[] ports = {DEFAULT_PORT, DEFAULT_PORT + 1, DEFAULT_PORT + 2};
-        final AtomicBoolean found = new AtomicBoolean(false);
+        final Map<String, String> found = new ConcurrentHashMap<String, String>();
         final int total = prefixes.size() * 254 * ports.length;
         final AtomicInteger done = new AtomicInteger(0);
         scanPool = Executors.newFixedThreadPool(64);
@@ -374,22 +448,20 @@ public class MainActivity extends Activity {
                     final String url = "http://" + prefix + host + ":" + port;
                     scanPool.execute(new Runnable() {
                         @Override public void run() {
-                            if (!found.get() && isAirfly(url, 500, 1500) && found.compareAndSet(false, true)) {
+                            String name = airflyName(url, 500, 1500);
+                            if (name != null) found.put(url, name);
+                            final int n = done.incrementAndGet();
+                            if (n % 120 == 0 && n < total) {
                                 ui.post(new Runnable() {
                                     @Override public void run() {
-                                        scanPool.shutdownNow();
-                                        setBusy(false);
-                                        openAirfly(url);
+                                        setStatus("Looking for Airfly on this Wi-Fi ... " + (n * 100 / total) + "%"
+                                                + (found.isEmpty() ? "" : " (found " + found.size() + ")"), false);
                                     }
                                 });
                             }
-                            if (done.incrementAndGet() == total && !found.get()) {
+                            if (n == total) {
                                 ui.post(new Runnable() {
-                                    @Override public void run() {
-                                        setBusy(false);
-                                        setStatus("Airfly was not found. Make sure it is running on your computer and that "
-                                                + "Windows Firewall allows it on private networks, or enter the address yourself.", true);
-                                    }
+                                    @Override public void run() { showFound(found); }
                                 });
                             }
                         }
@@ -398,6 +470,34 @@ public class MainActivity extends Activity {
             }
         }
         scanPool.shutdown();
+    }
+
+    /** Opens the only computer found, or lets the user pick one by name. */
+    private void showFound(Map<String, String> found) {
+        setBusy(false);
+        if (found.isEmpty()) {
+            setStatus("Airfly was not found. Make sure it is running on your computer and that "
+                    + "Windows Firewall allows it on private networks, or enter the address yourself.", true);
+            return;
+        }
+        if (found.size() == 1) {
+            openAirfly(found.keySet().iterator().next());
+            return;
+        }
+        final List<String> urls = new ArrayList<String>(found.keySet());
+        Collections.sort(urls);
+        String[] labels = new String[urls.size()];
+        for (int i = 0; i < urls.size(); i++) {
+            labels[i] = found.get(urls.get(i)) + "\n" + urls.get(i).replaceFirst("^https?://", "");
+        }
+        setStatus("Found " + urls.size() + " computers running Airfly.", false);
+        new AlertDialog.Builder(this)
+                .setTitle("Choose a computer")
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) { openAirfly(urls.get(which)); }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     // ---------------------------------------------------------------- WebView
@@ -412,6 +512,9 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
+        // Tells the web page the phone's name and id
+        s.setUserAgentString(s.getUserAgentString() + " AirflyAndroid/" + appVersion()
+                + " DeviceName/" + enc(phoneName()) + " DeviceId/" + phoneId());
 
         w.setWebViewClient(new WebViewClient() {
             @Override
@@ -588,6 +691,249 @@ public class MainActivity extends Activity {
             name = name.substring(0, 120 - ext.length()) + ext;
         }
         return name;
+    }
+
+    // ---------------------------------------------------------------- Share to Airfly
+
+    /** Remembers files shared to Airfly from another app (Gallery, Files, ...). */
+    private boolean takeSharedFiles(Intent intent) {
+        if (intent == null) return false;
+        String action = intent.getAction();
+        List<Uri> uris = new ArrayList<Uri>();
+        if (Intent.ACTION_SEND.equals(action)) {
+            Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (uri != null) uris.add(uri);
+            else {
+                CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                if (text != null && text.length() > 0) shareTextLater(text.toString());
+            }
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null) uris.addAll(list);
+        }
+        intent.setAction(Intent.ACTION_MAIN); // handle it only once
+        if (uris.isEmpty()) return pendingText != null;
+        pendingShares.addAll(uris);
+        if (serverUrl == null) {
+            Toast.makeText(this, "Connect to Airfly to send " + uris.size() + (uris.size() == 1 ? " file" : " files"), Toast.LENGTH_LONG).show();
+        }
+        return true;
+    }
+
+    private String pendingText;
+
+    private void shareTextLater(String text) {
+        pendingText = text;
+    }
+
+    private void sendPendingShares() {
+        if (serverUrl == null) return;
+        final String base = serverUrl;
+        if (pendingText != null) {
+            final String text = pendingText;
+            pendingText = null;
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    final boolean ok = postClip(base, text);
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            Toast.makeText(MainActivity.this, ok ? "Text sent to Airfly clipboard" : "Could not send the text", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+            }).start();
+        }
+        if (pendingShares.isEmpty()) return;
+        final List<Uri> uris = new ArrayList<Uri>(pendingShares);
+        pendingShares.clear();
+
+        final TextView message = text("Sending ...", 14, TEXT, false);
+        message.setGravity(Gravity.START);
+        message.setPadding(dp(24), dp(16), dp(24), dp(8));
+        final AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Sending to Airfly").setView(message).setCancelable(false).show();
+
+        new Thread(new Runnable() {
+            @Override public void run() {
+                int sent = 0;
+                for (int i = 0; i < uris.size(); i++) {
+                    final int index = i;
+                    final String name = displayName(uris.get(i));
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            message.setText((uris.size() > 1 ? (index + 1) + " of " + uris.size() + "\n" : "") + name);
+                        }
+                    });
+                    if (uploadFile(base, uris.get(i), name)) sent++;
+                }
+                final int ok = sent;
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        dialog.dismiss();
+                        String msg = ok == uris.size()
+                                ? "Sent " + ok + (ok == 1 ? " file" : " files")
+                                : "Sent " + ok + " of " + uris.size() + " files";
+                        Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private String displayName(Uri uri) {
+        Cursor c = null;
+        try {
+            c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                if (n != null && n.length() > 0) return n;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        String last = uri.getLastPathSegment();
+        return last != null && last.length() > 0 ? last : "file";
+    }
+
+    /** Uploads one file the same way the web page does (multipart/form-data). */
+    private boolean uploadFile(String base, Uri uri, String name) {
+        HttpURLConnection c = null;
+        InputStream in = null;
+        try {
+            String boundary = "----Airfly" + UUID.randomUUID().toString().replace("-", "");
+            String mime = getContentResolver().getType(uri);
+            if (mime == null) mime = "application/octet-stream";
+            in = getContentResolver().openInputStream(uri);
+            if (in == null) return false;
+            c = (HttpURLConnection) new URL(base + "/api/upload").openConnection();
+            c.setDoOutput(true);
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(120000);
+            c.setChunkedStreamingMode(64 * 1024);
+            c.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+            OutputStream out = c.getOutputStream();
+            String[][] fields = {
+                {"uploaderId", phoneId()}, {"uploaderName", phoneName()}, {"uploaderDevice", phoneName()}, {"uploaderDeviceType", "mobile"}};
+            for (String[] f : fields) {
+                out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + f[0] + "\"\r\n\r\n" + f[1] + "\r\n").getBytes("UTF-8"));
+            }
+            String safeName = name.replace("\"", "_").replace("\r", "_").replace("\n", "_");
+            out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"files\"; filename=\"" + safeName
+                    + "\"\r\nContent-Type: " + mime + "\r\n\r\n").getBytes("UTF-8"));
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.write(("\r\n--" + boundary + "--\r\n").getBytes("UTF-8"));
+            out.flush();
+            int code = c.getResponseCode();
+            return code >= 200 && code < 300;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            try {
+                if (in != null) in.close();
+            } catch (Exception ignored) {
+            }
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private boolean postClip(String base, String text) {
+        HttpURLConnection c = null;
+        try {
+            JSONObject body = new JSONObject();
+            body.put("text", text);
+            body.put("uploaderName", phoneName());
+            body.put("uploaderDeviceType", "mobile");
+            c = (HttpURLConnection) new URL(base + "/api/clipboard").openConnection();
+            c.setDoOutput(true);
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(5000);
+            c.setRequestProperty("Content-Type", "application/json");
+            c.getOutputStream().write(body.toString().getBytes("UTF-8"));
+            int code = c.getResponseCode();
+            return code >= 200 && code < 300;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    // ---------------------------------------------------------------- Updates
+
+    private String appVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "0";
+        }
+    }
+
+    static boolean isNewer(String a, String b) {
+        String[] pa = a.split("\\."), pb = b.split("\\.");
+        for (int i = 0; i < 3; i++) {
+            int x = i < pa.length ? parse(pa[i]) : 0, y = i < pb.length ? parse(pb[i]) : 0;
+            if (x != y) return x > y;
+        }
+        return false;
+    }
+
+    private static int parse(String s) {
+        try {
+            return Integer.parseInt(s.replaceAll("[^0-9]", ""));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** Once a day: is a newer Airfly on GitHub? (Needs internet; silently skipped without.) */
+    private void checkForUpdate() {
+        long last = prefs.getLong("update_checked", 0);
+        if (System.currentTimeMillis() - last < 24L * 3600 * 1000) return;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL("https://api.github.com/repos/mdsabithossainsami/Airfly/releases/latest").openConnection();
+                    c.setConnectTimeout(5000);
+                    c.setReadTimeout(5000);
+                    c.setRequestProperty("Accept", "application/vnd.github+json");
+                    if (c.getResponseCode() != 200) return;
+                    InputStream in = c.getInputStream();
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = in.read(buf)) > 0 && out.size() < 512 * 1024) out.write(buf, 0, n);
+                    final String latest = new JSONObject(out.toString("UTF-8")).optString("tag_name", "").replaceFirst("^v", "");
+                    prefs.edit().putLong("update_checked", System.currentTimeMillis()).apply();
+                    if (latest.length() == 0 || !isNewer(latest, appVersion())) return;
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            if (isFinishing()) return;
+                            new AlertDialog.Builder(MainActivity.this)
+                                    .setTitle("Airfly " + latest + " is available")
+                                    .setMessage("Download the new version of the app? Update Airfly on your computer too.")
+                                    .setPositiveButton("Download", new DialogInterface.OnClickListener() {
+                                        @Override public void onClick(DialogInterface d, int w) {
+                                            try {
+                                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
+                                                        "https://github.com/mdsabithossainsami/Airfly/releases/latest/download/Airfly-android.apk")));
+                                            } catch (ActivityNotFoundException ignored) {
+                                            }
+                                        }
+                                    })
+                                    .setNegativeButton("Later", null)
+                                    .show();
+                        }
+                    });
+                } catch (Exception ignored) {
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }
+        }).start();
     }
 
     // ---------------------------------------------------------------- Lifecycle
