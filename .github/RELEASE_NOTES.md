@@ -31,6 +31,19 @@ Airfly opens in its own app window (no browser, no terminal) and shows the addre
 
 **Android:** install `Airfly-android.apk` (allow "Install unknown apps" when asked), open it and tap **Find Airfly on this Wi-Fi**. On iPhone, open the address in Safari and use **Share → Add to Home Screen**.
 
+## What's new in 1.3.0
+- Simpler layout: four tabs (Files, Clipboard, Devices, Activity) and a clean file list with photo thumbnails
+- Device names: on first start Airfly asks what to call the device and suggests one (the computer's name, or the phone's model in the Android app)
+- Shared files are kept after Airfly restarts, keep their real names in the Airfly Shared folder, and files you copy into that folder are shared automatically
+- "Open folder" button on the computer running Airfly
+- Videos and music play right inside Airfly
+- Delete now asks first
+- Uploads run three at a time, choosing the same file again works, and dropping large folders no longer skips files
+- Desktop notification when a file arrives while Airfly is in the background
+- Airfly tells you when a new version is out
+- Android app: share photos, videos, files or text to Airfly from any app (Gallery, Files, WhatsApp, ...)
+- Android app: lists every computer running Airfly by name, and searches again by itself when the computer's address changed
+
 ## What's new in 1.2.0
 - Windows: Airfly is now a real desktop app with its own window, icon, taskbar entry and installer. No terminal, no browser and no `localhost` page
 - Opening Airfly again brings its window to the front instead of starting a second copy

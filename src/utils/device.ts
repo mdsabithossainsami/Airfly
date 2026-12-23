@@ -30,13 +30,28 @@ export function detectDeviceDetails(): {
 
   // Get or generate persistent unique device ID from localStorage
   let savedId = localStorage.getItem('lanshare_device_id');
+  const appId = /DeviceId\/([A-Za-z0-9_]+)/.exec(userAgent);
+  if (appId) {
+    savedId = appId[1];
+    localStorage.setItem('lanshare_device_id', savedId);
+  }
   if (!savedId) {
     savedId = 'dev_' + Math.random().toString(36).substring(2, 9) + Date.now().toString(36);
     localStorage.setItem('lanshare_device_id', savedId);
   }
 
-  // Get or generate default name
+  // Get or generate default name. The Airfly Android app tells its phone's name
+  // in the user agent ("AirflyAndroid/1.3.0 DeviceName/<name>").
   let savedName = localStorage.getItem('lanshare_device_name');
+  const appName = /DeviceName\/([^\s;)]+)/.exec(userAgent);
+  if (!savedName && appName) {
+    try {
+      savedName = decodeURIComponent(appName[1]).slice(0, 40);
+      localStorage.setItem('lanshare_device_name', savedName);
+    } catch {
+      // ignore a malformed name
+    }
+  }
   if (!savedName) {
     if (deviceType === 'mobile') {
       savedName = os === 'iOS' ? 'iPhone' : 'Android Phone';
@@ -45,8 +60,6 @@ export function detectDeviceDetails(): {
     } else {
       savedName = `${os} PC`;
     }
-    // append short random tag
-    savedName += ` (${Math.floor(100 + Math.random() * 900)})`;
     localStorage.setItem('lanshare_device_name', savedName);
   }
 
@@ -139,3 +152,6 @@ export const canReadClipboard = (): boolean =>
 /** True when a live camera preview is possible (only on https or this computer). */
 export const canUseLiveCamera = (): boolean =>
   typeof window !== 'undefined' && window.isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia);
+
+/** True when this browser runs inside the Airfly Android app. */
+export const isAndroidApp = (): boolean => /AirflyAndroid\//.test(navigator.userAgent);

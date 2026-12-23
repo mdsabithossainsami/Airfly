@@ -1,5 +1,5 @@
 import React from 'react';
-import { QrCode, Smartphone, Laptop, Tablet, Pencil, Volume2, VolumeX, Lock, Unlock, Minimize2, Maximize2, Power, Users } from 'lucide-react';
+import { QrCode, Smartphone, Laptop, Tablet, Pencil, Volume2, VolumeX, Lock, Unlock, Power, Users } from 'lucide-react';
 import { DeviceType } from '../types';
 
 interface HeaderProps {
@@ -13,8 +13,6 @@ interface HeaderProps {
   onToggleSound: () => void;
   pinProtected: boolean;
   onOpenPinSettings: () => void;
-  isMinimalMode: boolean;
-  onToggleMinimalMode: () => void;
   /** Shown only on the computer running the desktop app */
   onQuit?: () => void;
 }
@@ -49,8 +47,6 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleSound,
   pinProtected,
   onOpenPinSettings,
-  isMinimalMode,
-  onToggleMinimalMode,
   onQuit,
 }) => {
   const DeviceIcon = currentDevice.deviceType === 'mobile' ? Smartphone : currentDevice.deviceType === 'tablet' ? Tablet : Laptop;
@@ -101,12 +97,6 @@ export const Header: React.FC<HeaderProps> = ({
           >
             {pinProtected ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
           </IconButton>
-
-          <span className="hidden sm:inline-flex">
-            <IconButton onClick={onToggleMinimalMode} title={isMinimalMode ? 'Full view' : 'Compact view'} active={isMinimalMode}>
-              {isMinimalMode ? <Maximize2 className="h-4 w-4" /> : <Minimize2 className="h-4 w-4" />}
-            </IconButton>
-          </span>
 
           <button
             onClick={onOpenQrModal}
