@@ -1,167 +1,162 @@
-# Airfly
+<p align="center"><img src="images/banner.svg" alt="Airfly: phone to computer, computer to phone, over your own Wi-Fi" width="100%"></p>
 
-Fast, offline file, photo, camera and clipboard sharing between devices on the same local network (Wi-Fi / LAN). Open Airfly in a browser on any phone, tablet or computer connected to the same network and share files instantly, with no internet connection and no account required.
+<p align="center">
+  <a href="../../releases/latest/download/Airfly-Setup-windows-x64.exe"><img src="https://img.shields.io/badge/Windows-4F46E5?style=for-the-badge" alt="Download for Windows" height="42"></a>
+  &nbsp;
+  <a href="../../releases/latest/download/Airfly-android.apk"><img src="https://img.shields.io/badge/Android-15803D?style=for-the-badge&logo=android&logoColor=white" alt="Download for Android" height="42"></a>
+  &nbsp;
+  <a href="#-install"><img src="https://img.shields.io/badge/Mac-334155?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac" height="42"></a>
+  &nbsp;
+  <a href="#-install"><img src="https://img.shields.io/badge/Linux-B45309?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux" height="42"></a>
+</p>
 
-## Features
+<p align="center">
+  <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/mdsabithossainsami/Airfly?label=version&color=4F46E5" alt="Newest version"></a>
+  <img src="https://img.shields.io/github/downloads/mdsabithossainsami/Airfly/total?label=downloads&color=4F46E5" alt="Downloads">
+  <img src="https://img.shields.io/badge/account-not%20needed-4F46E5" alt="No account needed">
+</p>
 
-- **File sharing:** drag and drop files or whole folders and share them with every device on the network (up to 2 GB per file, 20 files per upload).
-- **File list & preview:** a simple list with photo thumbnails, filters (photos, videos, documents, other) and search. Photos, videos and music open right inside Airfly.
-- **Bulk ZIP download:** select several files and download them as one ZIP.
-- **Camera share:** on phones, the Camera button takes a photo and shares it right away.
-- **Shared folder:** shared files are kept with their real names in the **Airfly Shared** folder and stay shared after a restart. Files you copy into that folder are shared automatically. The computer running Airfly has an **Open folder** button.
-- **LAN clipboard:** send text, links or code snippets from one device to another.
-- **Live device list:** see which devices are connected right now (WebSocket based).
-- **Device names:** on first start Airfly asks what to call the device and suggests a name (the computer's name, or the phone's model in the Android app). Click the name at the top to change it later. Every device sees the new name right away.
-- **Transfer summary:** total sent and downloaded, number of transfers, average, live and peak speed.
-- **Activity log:** every upload and download with size, speed, duration, sender and receiver, with search and filters.
-- **Storage:** real free disk space on the computer running Airfly and how much Airfly uses.
-- **QR connect:** scan a QR code with your phone to open Airfly on it, or copy one of the listed addresses.
-- **PIN protection:** set a 4-digit PIN that every device must enter before downloading, previewing or deleting files. The PIN is enforced by the server, and too many wrong tries lock it for a while.
-- **Real Windows app:** Airfly for Windows is a normal desktop app with its own window, icon and Start Menu entry. No browser, no terminal and no `localhost` address to open. A Quit button closes it.
-- **Notifications:** sounds, and a desktop notification when a file arrives while the Airfly window is in the background.
-- **Update check:** the computer running Airfly and the Android app say when a new version is on GitHub.
+**Airfly** sends photos, videos, files and text between your phone, tablet and computer. Only **one computer** needs the app. Every other device just opens a page, or scans a QR code. Your files stay on your own Wi-Fi and never go through a stranger's server.
 
-## Security
+<p align="center"><img src="images/hero.jpg" alt="Airfly on a laptop, a tablet and a phone, all showing the same shared files" width="100%"></p>
 
-- Works only on your local network; nothing is sent to the internet.
-- Optional server-side PIN with lockout after repeated wrong attempts (5 tries, then a growing wait).
-- Requests from other websites are refused (Origin check and DNS-rebinding protection), so a web page you visit cannot use Airfly behind your back.
-- Uploaded HTML, SVG and other active files are never opened inside Airfly; they are only downloaded.
-- Security headers (no framing, no MIME sniffing, no referrer), size limits for messages and clipboard text, cleaned-up file and device names.
-- Only the computer running the desktop app can quit it or see the folder path.
+## 🐝 See it fly
 
-## Tech stack
+<p align="center"><img src="images/send.webp" alt="A photo is sent from the phone, travels over the Wi-Fi and appears on the laptop" width="100%"></p>
 
-- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS, Motion, lucide-react
-- **Backend:** Node.js, Express, `ws` (WebSocket), multer (uploads), JSZip
+1. **Open Airfly** on your computer.
+2. **Scan the QR code** with your phone, or type the address it shows.
+3. **Drop or pick files.** Every device on the Wi-Fi sees them right away.
 
-## Download & use (no setup needed)
+<p align="center"><sub>Real screens of Airfly 1.3.0, filled with example files. The flying photo is drawn on top.</sub></p>
 
-Run Airfly on **one** computer; phones use the Android app or a browser, and other computers a browser.
+## ✨ What is inside
 
-### Windows: one-line install (recommended, no SmartScreen warning)
+| | What you can do with it |
+|:--|:--|
+| 📁 **Files and folders** | Drop files or whole folders, up to 2 GB for each file and 20 files at a time. They keep their real names in the **Airfly Shared** folder and stay there after a restart |
+| 🖼️ **Look before you download** | Small pictures in the list, filters and search. Photos, videos and music open right inside Airfly |
+| 📦 **All in one ZIP** | Choose several files, or all of them, and download them as one ZIP |
+| 📷 **Camera** | Take a photo on the phone and it is shared at once |
+| 📋 **Shared clipboard** | Send a text, a link or a piece of code from one device to another |
+| 📱 **Share from any Android app** | In Gallery, Files or WhatsApp: **Share → Airfly** |
+| 🟢 **Who is here** | See every connected device by its name |
+| 📊 **Activity** | Every upload and download, with size, speed and time |
+| 🔒 **PIN** | Set four digits, and nobody opens, downloads or deletes a file without them. Set it again each time Airfly starts |
+| 🔔 **Tells you** | A sound and a notification when a file arrives, and a note when a new version is out |
 
-Open **PowerShell** (press Start, type `PowerShell`, press Enter) and paste:
+## 📸 A look inside
+
+<table>
+  <tr>
+    <td width="50%"><img src="images/connect.jpg" alt="The QR code that connects a phone"><p align="center"><b>Scan, and you are in</b></p></td>
+    <td width="50%"><img src="images/clipboard.jpg" alt="Texts and links shared between devices"><p align="center"><b>Text and links from device to device</b></p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="images/devices.jpg" alt="The list of connected devices"><p align="center"><b>See who is connected</b></p></td>
+    <td width="50%"><img src="images/activity.jpg" alt="The list of transfers with size and speed"><p align="center"><b>Every transfer, with its speed</b></p></td>
+  </tr>
+</table>
+
+## 📥 Install
+
+<details open>
+<summary><b>🪟 Windows 10 / 11</b></summary>
+<br>
+
+**The easy way:** download [`Airfly-Setup-windows-x64.exe`](../../releases/latest/download/Airfly-Setup-windows-x64.exe) and run it. No administrator needed.
+
+- Windows will probably show a blue **"Windows protected your PC"** box, because the file is not signed with a paid certificate. If you trust this page, press **More info → Run anyway**. If you are not sure, don't install it.
+- When Windows Firewall asks, allow Airfly on **private networks**. Without that, phones cannot reach it.
+
+**Or with one line:** open PowerShell from the Start menu and paste this. It downloads the newest Airfly, installs it for you alone and starts it. Run it again to update. You can [read the script](scripts/windows/install.ps1) first.
 
 ```powershell
 irm https://raw.githubusercontent.com/mdsabithossainsami/Airfly/main/scripts/windows/install.ps1 | iex
 ```
 
-This downloads the latest Airfly, installs it for your user in `%LOCALAPPDATA%\Programs\Airfly` (no admin rights), adds Desktop and Start Menu shortcuts and an entry in **Settings → Apps** for uninstalling, and starts it. Run the same line again to update.
+There is also [`Airfly-windows-x64.zip`](../../releases/latest/download/Airfly-windows-x64.zip): unpack it, then run `app\Airfly.exe` without installing, or `Install-Airfly.bat` to install.
 
-Why no warning? Windows SmartScreen shows "Windows protected your PC" for any app downloaded with a browser that is not signed with a paid code-signing certificate. Files that PowerShell downloads are not marked as "from the internet", so the warning does not appear. (If you download the zip or `Airfly-Setup-windows-x64.exe` with a browser instead, click **More info → Run anyway** once.)
+To remove it: Windows **Settings → Apps → Airfly**.
 
-### Other computers and manual download
+</details>
 
-1. Download the file for your computer from the [Releases](../../releases) page:
+<details>
+<summary><b>🤖 Android</b></summary>
+<br>
 
-   | Computer | File |
-   |----------|------|
-   | Windows 10/11 (64-bit) | `Airfly-Setup-windows-x64.exe` (installer) or `Airfly-windows-x64.zip` |
-   | Mac with Apple Silicon (M1/M2/M3/M4) | `Airfly-macos-arm64.tar.gz` |
-   | Mac with Intel chip | `Airfly-macos-x64.tar.gz` |
-   | Linux (64-bit) | `Airfly-linux-x64.tar.gz` |
-   | Linux on ARM (e.g. Raspberry Pi 4/5) | `Airfly-linux-arm64.tar.gz` |
-   | Android phone or tablet | `Airfly-android.apk` (see below) |
+You don't need the app: scanning the QR code is enough. With the app you can also share from Gallery, Files and other apps, and it finds the computer by itself.
 
-2. Extract it and run the app:
-   - **Windows:** run `Airfly-Setup-windows-x64.exe`, or extract the zip and double-click **`Install-Airfly.bat`** (no admin rights needed; `app\Airfly.exe` also runs without installing). If SmartScreen appears, click **More info → Run anyway**. Allow access on **private networks** when Windows Firewall asks.
-   - **macOS:** in Terminal run `xattr -d com.apple.quarantine Airfly-macos-*` once, then double-click the file (or run `./Airfly-macos-arm64`).
-   - **Linux:** `chmod +x Airfly-linux-x64 && ./Airfly-linux-x64`
-3. Airfly opens in its own window. (On macOS and Linux it uses an Edge, Chrome or Brave app window if one is installed, otherwise the default browser.) The **Devices** tab shows the address for other devices, e.g. `http://192.168.1.5:3000`.
-4. On phones, tablets and other computers on the **same Wi-Fi**, open that address (or scan the QR code in the app).
-5. To stop Airfly, close its window or click the **Quit** (power) button. Opening Airfly again while it runs just brings up its window.
+1. On the phone, download [`Airfly-android.apk`](../../releases/latest/download/Airfly-android.apk) and open it. If Android asks, allow your browser to install apps this one time.
+2. Start Airfly on a computer on the same Wi-Fi.
+3. Open the app and tap **Find Airfly on this Wi-Fi**, or type the address that the computer shows, like `192.168.1.5:3000`.
 
-Shared files are saved in the **Airfly Shared** folder in your home folder.
+Downloads go to **Downloads/Airfly**. If several computers run Airfly, the app lists them by name. Press Back on the main screen to change the computer.
 
-### Android app
+</details>
 
-1. Download `Airfly-android.apk` on the phone and open it. If Android asks, allow your browser or file manager to **install unknown apps**.
-2. Make sure Airfly is running on a computer on the same Wi-Fi.
-3. Open the Airfly app and tap **Find Airfly on this Wi-Fi**, or type the address the computer shows (e.g. `192.168.1.5:3000`).
+<details>
+<summary><b>📱 iPhone and iPad</b></summary>
+<br>
 
-If several computers run Airfly, the app lists them by name. It remembers the computer, searches again by itself if the computer's address changed, lets you pick files or take photos to share, and saves downloads to **Downloads/Airfly**. Press Back on the main screen to connect to another computer.
+Scan the QR code, or open the address in Safari. To keep it as an icon: **Share → Add to Home Screen**.
 
-You can also send to Airfly from any app: tap **Share** in Gallery, Files, WhatsApp and so on, and choose **Airfly**.
+</details>
 
-### iPhone / iPad (home-screen app)
+<details>
+<summary><b>🍏 Mac</b></summary>
+<br>
 
-Open the Airfly address in Safari, then **Share → Add to Home Screen**. Airfly then opens from its own icon like a normal app. (Android phones can do the same from Chrome: **⋮ → Add to Home screen**.)
+1. Download the file for your Mac: [Apple chip (M1 or later)](../../releases/latest/download/Airfly-macos-arm64.tar.gz) or [Intel](../../releases/latest/download/Airfly-macos-x64.tar.gz), and unpack it.
+2. The file is not signed, so macOS blocks it. If you trust this page, open Terminal in that folder and run this once:
 
-## Getting started (development)
+   ```bash
+   xattr -d com.apple.quarantine Airfly-macos-*
+   ```
 
-Requirements: Node.js 20+ (or Bun).
+3. Double-click the file. Airfly opens in an Edge, Chrome or Brave window if you have one, otherwise in your browser.
 
-```bash
-# install dependencies
-npm install        # or: bun install
+</details>
 
-# start in development mode (Express + Vite dev server)
-npm run dev
-```
+<details>
+<summary><b>🐧 Linux</b></summary>
+<br>
 
-Then open `http://localhost:3000` on this computer. On other devices on the same Wi-Fi, open `http://<this-computer's-LAN-IP>:3000` (or scan the QR code from the app header).
+1. Download the file for your PC: [64-bit](../../releases/latest/download/Airfly-linux-x64.tar.gz) or [ARM, like a Raspberry Pi 4 or 5](../../releases/latest/download/Airfly-linux-arm64.tar.gz), and unpack it.
+2. Start it (on ARM the file is called `Airfly-linux-arm64`):
 
-### Production build
+   ```bash
+   chmod +x Airfly-linux-x64 && ./Airfly-linux-x64
+   ```
 
-```bash
-npm run build
-NODE_ENV=production npm start
-```
+</details>
 
-### Build the desktop apps
+**To stop Airfly**, close its window or press the power button at the top. Is your download the real file? Compare it with `SHA256SUMS.txt` on the [release page](../../releases/latest).
 
-Requires [Bun](https://bun.sh) and Node.js 20+.
+## 🛡️ Is it safe?
 
-```bash
-bun install
-npm run build:windows            # Windows app (Electron): release/Airfly-windows-x64.zip
-bun run build:desktop macos linux  # single-file apps for macOS and Linux
-```
+- **Your files stay at home.** They go straight over your own Wi-Fi to the computer that runs Airfly. The only thing Airfly asks the internet is whether GitHub has a newer version.
+- **Use it on a Wi-Fi you trust.** Everybody on the same Wi-Fi can open Airfly, and what is sent is not encrypted on the way, as with any page that starts with `http://`. With guests on your Wi-Fi, set a PIN. On public Wi-Fi, better don't use it.
+- **The PIN is checked by the computer,** not only on the screen. After 5 wrong tries it locks for a while, longer each time.
+- **Web pages cannot sneak in.** Requests from other websites are refused.
+- **Nothing dangerous opens by itself.** Shared web pages and SVG files are only downloaded, never opened inside Airfly.
+- **You don't have to believe me.** The whole source code is here.
 
-The Windows installer `Airfly-Setup-windows-x64.exe` is only built when `npm run build:windows` runs on Windows (GitHub Actions does this). Everything is written to `release/`.
+## ❓ Something does not work?
 
-### Build the Android app
+| What you see | Try this |
+|:--|:--|
+| The phone cannot open the address | Are both on the **same Wi-Fi**? A guest Wi-Fi often keeps devices apart. A phone on mobile data cannot reach it either |
+| It is the same Wi-Fi, but still nothing | Allow Airfly in Windows Firewall for **private networks** |
+| No Wi-Fi around | Turn on the phone's hotspot and connect the computer to it |
+| The address stopped working | The computer got a new one. Look in the **Devices** tab, or scan the code again |
 
-```bash
-sudo apt-get install default-jdk android-sdk-platform-23 aapt apksigner zipalign dalvik-exchange
-./scripts/build-android.sh
-```
+Still stuck? [Tell me about it](../../issues).
 
-This writes `release/Airfly-android.apk` (no Gradle or Android Studio needed). The first build creates a signing key in `~/.airfly/`; keep it, because phones only accept updates signed with the same key. To sign with your own key set `AIRFLY_KEYSTORE`, `AIRFLY_KEYSTORE_PASS` and `AIRFLY_KEY_ALIAS`. For GitHub releases, save the keystore (base64) and its password and alias as the repository secrets `AIRFLY_KEYSTORE_BASE64`, `AIRFLY_KEYSTORE_PASS` and `AIRFLY_KEY_ALIAS`. Publishing a GitHub release also builds them automatically and attaches them to the release (see `.github/workflows/release.yml`).
+## 🧰 For developers
 
-### Configuration
+Built with React, TypeScript and Node.js; the Windows app uses Electron. How to run it, build every version and change its settings: [**docs/BUILD.md**](docs/BUILD.md).
 
-Copy `.env.example` to `.env` if you want to change the defaults:
+## 💙 More from me
 
-| Variable  | Default | Description |
-|-----------|---------|-------------|
-| `PORT`    | `3000`  | Port the server listens on. |
-| `APP_URL` | (empty) | Optional public URL shown in the connect dialog. |
-| `AIRFLY_DATA_DIR` | `uploads/` (dev) or `~/Airfly Shared` (app) | Folder where shared files are stored. |
-| `AIRFLY_NO_BROWSER` | (empty) | Set to `1` so the desktop app does not open a window on start. |
-| `AIRFLY_ALLOWED_HOSTS` | (empty) | Extra host names (comma separated) Airfly accepts, if you reach it by a custom name. IP addresses, `localhost` and `*.local` always work. |
-
-## Project structure
-
-```
-server.ts               Express + WebSocket server (uploads, downloads, clipboard, PIN)
-app.ts                  Entry point of the single-file desktop app
-scripts/build-windows-app.mjs  Builds the Windows app and installer
-scripts/build-desktop.ts  Builds the single-file apps for macOS and Linux
-electron/main.cjs       The Windows app: runs the server and shows Airfly in its window
-scripts/build-android.sh  Builds the Android app
-scripts/windows/        Windows installers (install.ps1, Install-Airfly.bat) and the app icon
-android/                Android app (connects to Airfly on a computer)
-public/                 App icon, PWA manifest and service worker
-src/App.tsx             Main app state and layout
-src/components/         UI components (upload zone, file list, clipboard, devices, ...)
-src/utils/              Device detection, formatting and sound helpers
-src/types.ts            Shared TypeScript types
-uploads/                Shared files are stored here in development (git-ignored)
-```
-
-## Notes
-
-- Shared files, the activity log and the computer's name are saved in the shared folder (`.airfly-state.json`) and survive a restart. Clipboard items and the PIN are kept in memory only.
-- The apps are not code-signed. On Windows use the one-line PowerShell install to avoid the SmartScreen warning; fully removing it for browser downloads needs a paid code-signing certificate.
+[**Satas**](https://github.com/mdsabithossainsami/Satas), one calm app for the small jobs of your computer and phone · [**Dhaal**](https://github.com/mdsabithossainsami/Dhaal), blocks ads and trackers · [**DockFinder**](https://github.com/mdsabithossainsami/MyDockFinder), a dock and top bar for Windows
